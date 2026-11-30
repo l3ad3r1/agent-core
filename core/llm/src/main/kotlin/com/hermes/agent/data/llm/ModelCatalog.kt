@@ -60,6 +60,21 @@ object ModelCatalog {
             revision = "9eadc66189c7641e1ddd226b8267a9119b2ce2d4",
             sha256 = "1adf0b11065d8ad2e8123ea110d1ec956dab4ab038eab665614adba04b6c3370",
         ),
+        // Tencent's WePocketModel 1.0 2B (Qwen3.5 architecture, Apache-2.0), language model only. Weights
+        // unchanged from tencent/WePocketModel1.0-2B-GGUF; the embedded chat template is replaced with
+        // plain ChatML because the original raises "No user query found in messages" when rendered with
+        // only a system message, which aborts llama.cpp's Jinja engine. On the S24U (2026-12-01) it beat
+        // Llama 3.2 1B on instructions and reasoning (5/6 vs 3/6) and tool calls (5/5 vs 4/5), at about
+        // 60% of its speed (17 vs 29 tokens/s) and 1.4 vs 1.0 GB of memory.
+        DownloadableModel(
+            id = "wepm-1.0-2b-q4km",
+            displayName = "WePocketModel 2B (Q4_K_M)",
+            fileName = "wepm2b-jeeves-Q4_K_M.gguf",
+            url = "https://github.com/l3ad3r1/jeeves-models/releases/download/wepm2b-jeeves/wepm2b-jeeves-Q4_K_M.gguf",
+            sizeBytes = 1_274_389_024L,
+            revision = "wepm2b-jeeves",
+            sha256 = "a86133c65fbfaa993b80478e5f062115157c85c44491ef5f51db2da7b4c70dcb",
+        ),
         DownloadableModel(
             id = "qwen2.5-3b-q4km",
             displayName = "Qwen2.5 3B Instruct (Q4_K_M)",
