@@ -3,6 +3,7 @@ import com.hermes.agent.domain.llm.*
 import com.hermes.agent.domain.settings.*
 
 import com.hermes.agent.domain.tool.ToolDescriptor
+import com.hermes.agent.domain.tool.ToolParameterType
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -15,6 +16,10 @@ internal data class LocalPrompt(
 
 /** How many tool descriptors the on-device model is shown at once. */
 private const val MAX_LOCAL_TOOLS = 8
+
+/** Arguments and allowed values shown per tool, so one large tool cannot crowd out the rest. */
+private const val MAX_LOCAL_ARGS = 10
+private const val MAX_LOCAL_ENUM_VALUES = 12
 
 /** The newest user message or tool result is the turn being answered; see [buildLocalPrompt]. */
 internal fun isLiveTurn(m: LlmMessage): Boolean = m.role == "user" || m.role == "tool"
@@ -363,6 +368,32 @@ class LocalLlmProvider @Inject constructor(
     override suspend fun isAvailable(): Boolean = localLlmManager.isModelDownloaded()
 }
 
+/**
+ * Every argument of [tool], with "required" and the allowed values, plus which arguments each action
+ * needs. Only the required names were listed before, and on the S24U both Llama 3.2 1B and WePocketModel
+ * 2B then wrote `alarm{action:"set", time:"6:30"}` for "set an alarm for 6:30 am": an action the tool
+ * does not have and an argument it does not take (it wants action=set_alarm, hour, minute).
+ */
+internal fun localArgumentNote(tool: ToolDescriptor): String {
+    if (tool.parameters.isEmpty()) return ""
+    val args = tool.parameters.take(MAX_LOCAL_ARGS).joinToString(", ") { p ->
+        val notes = buildList {
+            if (p.required) add("required")
+            p.enumValues?.takeIf { p.type == ToolParameterType.STRING && it.isNotEmpty() }?.let { values ->
+                add("one of " + values.take(MAX_LOCAL_ENUM_VALUES).joinToString("|"))
+            }
+        }
+        if (notes.isEmpty()) p.name else "${p.name} (${notes.joinToString("; ")})"
+    }
+    val perAction = tool.requiredByAction
+        .filterKeys { it != "*" }
+        .entries.joinToString("; ") { (action, needs) -> "action=$action needs ${needs.joinToString(", ") { it.replace("|", " or ") }}" }
+    return buildString {
+        append(" Arguments: ").append(args).append('.')
+        if (perAction.isNotEmpty()) append(' ').append(perAction).append('.')
+    }
+}
+
 private fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescriptor>): List<LlmMessage> {
     // A 1B model cannot juggle a large tool catalogue, and every extra line is
     // prefill the device pays for on a path that already risks a watchdog kill.
@@ -373,11 +404,7 @@ private fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescripto
         listed.forEach { tool ->
             append("- ").append(tool.name).append(": ")
             append(tool.description.substringBefore('\n').take(100))
-            val required = tool.parameters.filter { it.required }
-            if (required.isNotEmpty()) {
-                append(" Required arguments: ")
-                required.joinTo(this) { it.name }
-            }
+            append(localArgumentNote(tool))
             appendLine()
         }
         if (tools.size > listed.size) {
