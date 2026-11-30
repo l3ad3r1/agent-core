@@ -125,6 +125,10 @@ class ToolCallerLlmProvider @Inject constructor(
         if (messages.lastOrNull()?.role == "tool") throw ToolCallerAbstained("a tool already ran this turn")
 
         val turn = withoutReplyInstructions(messages.lastOrNull { it.role == "user" }?.content.orEmpty())
+        // "done", "ok", "thanks": an acknowledgement asks for no action. Said on the watch, "done" was sent
+        // to the todo tool as action=done (rejected, then the cloud model answered anyway), an extra round
+        // for nothing. Hand these straight on.
+        if (isAcknowledgement(turn)) throw ToolCallerAbstained("an acknowledgement, not a request")
         val scored = scoreToolsForTurn(tools, turn)
         // Nothing in the request names any tool: the small model would only guess, and on
         // the tablet it guessed wrong or asked a question. Hand the turn on without running it.
@@ -437,7 +441,29 @@ private val RANKING_STOPWORDS = setOf(
 internal fun withoutReplyInstructions(text: String): String =
     LEADING_INSTRUCTIONS.find(text)?.let { text.substring(it.range.last + 1).trim().ifEmpty { null } } ?: text
 
-private val LEADING_INSTRUCTIONS = Regex("""^\s*\[[^\]\n]*]\s*\n""")
+private val LEADING_INSTRUCTIONS = Regex(
+    // A bracket line of its own (the watch), or an app-written tag on the same line: "[VOICE CONTEXT:
+    // { interrupted_at: ..., mode: "talk" }] turn off torch now". The tag starts with capitalised words
+    // and a colon, so a user's own "[note] ..." is left alone.
+    """^\s*(?:\[[^\]\n]*]\s*\n|\[[A-Z][A-Za-z ]*:[^\]\n]*]\s+)""",
+)
+
+/**
+ * A message that only acknowledges or closes ("done", "ok thanks", "got it", "cool"). Short on purpose:
+ * at most four words, every one from the list, so "done with the report, remind me at 5" still counts as
+ * a request.
+ */
+internal fun isAcknowledgement(turn: String): Boolean {
+    val words = turn.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }
+    return words.isNotEmpty() && words.size <= 4 && words.all { it in ACK_WORDS }
+}
+
+private val ACK_WORDS = setOf(
+    "done", "ok", "okay", "k", "kk", "thanks", "thank", "you", "thx", "ty", "cool", "great", "nice", "good",
+    "perfect", "awesome", "got", "it", "fine", "alright", "right", "sure", "yep", "yup", "yes", "yeah", "no",
+    "nope", "nah", "noted", "understood", "sounds", "that's", "thats", "all", "bye", "cheers", "super", "wow",
+    "hmm", "hm", "lol", "haha", "much", "so", "very",
+)
 
 private val REFERS_BACK = Regex("""\b(it|that|this|them|those|again|same|other|one)\b""", RegexOption.IGNORE_CASE)
 
