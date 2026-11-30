@@ -124,7 +124,7 @@ class ToolCallerLlmProvider @Inject constructor(
         // before the repeat guard stopped the turn. A chat model writes the reply instead.
         if (messages.lastOrNull()?.role == "tool") throw ToolCallerAbstained("a tool already ran this turn")
 
-        val turn = messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val turn = withoutReplyInstructions(messages.lastOrNull { it.role == "user" }?.content.orEmpty())
         val scored = scoreToolsForTurn(tools, turn)
         // Nothing in the request names any tool: the small model would only guess, and on
         // the tablet it guessed wrong or asked a question. Hand the turn on without running it.
@@ -314,7 +314,7 @@ internal fun buildToolCallerPrompt(
     val liveIndex = nonSystem.indexOfLast(::isLiveTurn)
     // History and the live turn are untrusted (a tool result can be a web page);
     // only the declarations below may carry real control tokens.
-    val liveTurn = neutralizeControlTokens(nonSystem.getOrNull(liveIndex)?.content?.trim().orEmpty())
+    val liveTurn = neutralizeControlTokens(withoutReplyInstructions(nonSystem.getOrNull(liveIndex)?.content?.trim().orEmpty()))
 
     // A short tail of history, because device control leans on it constantly:
     // "turn it off", "do that again", "the other one" mean nothing alone.
@@ -427,6 +427,18 @@ private val RANKING_STOPWORDS = setOf(
 )
 
 /** A request that only makes sense with what came before it. */
+/**
+ * The user's words without a leading `[...]` line of reply instructions. The watch sends
+ * "[From the watch: reply in 1 to 3 short sentences, in the user's language, ...]\ntorch off now": the
+ * instructions are for whoever writes the reply, not for choosing a tool. Left in, their words picked
+ * the tool ("language" matched transcribe_audio, which then abstained) and the model saw a prompt it
+ * was never trained on. Only a whole first line in brackets followed by more text is dropped.
+ */
+internal fun withoutReplyInstructions(text: String): String =
+    LEADING_INSTRUCTIONS.find(text)?.let { text.substring(it.range.last + 1).trim().ifEmpty { null } } ?: text
+
+private val LEADING_INSTRUCTIONS = Regex("""^\s*\[[^\]\n]*]\s*\n""")
+
 private val REFERS_BACK = Regex("""\b(it|that|this|them|those|again|same|other|one)\b""", RegexOption.IGNORE_CASE)
 
 /** Embedder that is never Gemma-backed, so [ToolEmbeddingIndex] stays inert. */
