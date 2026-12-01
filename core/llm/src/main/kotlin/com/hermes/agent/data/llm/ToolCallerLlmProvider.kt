@@ -239,6 +239,10 @@ class ToolCallerLlmProvider @Inject constructor(
         ungroundedTimeArgument(calls, turn)?.let { reason ->
             abstain(ToolCallConfidence(0.0, reason), listed.size, elapsedMs)
         }
+        // Likewise a search built from words the user never said ("skip this song" -> play_search "song by artist").
+        ungroundedSearchArgument(calls, turn)?.let { reason ->
+            abstain(ToolCallConfidence(0.0, reason), listed.size, elapsedMs)
+        }
 
         // Step 1 is a measurement exercise: these two lines are what says whether
         // a second resident model earns its place, and whether the tool cap can rise.
@@ -461,12 +465,12 @@ private val LEADING_INSTRUCTIONS = Regex(
 
 /**
  * A message that only acknowledges or closes ("done", "ok thanks", "got it", "cool"). Short on purpose:
- * at most four words, every one from the list, so "done with the report, remind me at 5" still counts as
+ * at most seven words, every one from the list, so "done with the report, remind me at 5" still counts as
  * a request.
  */
 internal fun isAcknowledgement(turn: String): Boolean {
     val words = turn.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }
-    return words.isNotEmpty() && words.size <= 4 && words.all { it in ACK_WORDS }
+    return words.isNotEmpty() && words.size <= 7 && words.all { it in ACK_WORDS }
 }
 
 private val ACK_WORDS = setOf(
@@ -474,6 +478,7 @@ private val ACK_WORDS = setOf(
     "perfect", "awesome", "got", "it", "fine", "alright", "right", "sure", "yep", "yup", "yes", "yeah", "no",
     "nope", "nah", "noted", "understood", "sounds", "that's", "thats", "all", "bye", "cheers", "super", "wow",
     "hmm", "hm", "lol", "haha", "much", "so", "very",
+    "that", "was", "is", "helpful", "useful", "really", "appreciate", "appreciated", "lot", "a", "for", "the", "help",
 )
 
 private val REFERS_BACK = Regex("""\b(it|that|this|them|those|again|same|other|one)\b""", RegexOption.IGNORE_CASE)

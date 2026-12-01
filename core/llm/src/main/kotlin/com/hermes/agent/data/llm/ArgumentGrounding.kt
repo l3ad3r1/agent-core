@@ -74,3 +74,48 @@ internal fun ungroundedTimeArgument(calls: List<ToolCall>, turn: String): String
     }
     return null
 }
+
+/**
+ * The first search-style argument (its name contains "query" or "search") with a word the request never
+ * used, described for the abstain log, or null when every one is grounded.
+ *
+ * Asked to "skip this song", the tool caller called media_control(play_search, query="song by artist"):
+ * a valid-looking call that would have started playing a search for words the user never said
+ * (S24U, 2026-12-01). A search should be built from the user's own words; one that is not is handed to
+ * a bigger model. Generic padding ("music", "song", "video"...) and short words are not counted.
+ */
+internal fun ungroundedSearchArgument(calls: List<ToolCall>, turn: String): String? {
+    val said = searchWords(turn)
+    for (call in calls) {
+        for ((name, value) in call.arguments) {
+            val lower = name.lowercase()
+            val isId = lower == "id" || lower.endsWith("_id") || lower == "url" || lower == "uri" || lower.endsWith("_url")
+            if (!isId && !("query" in lower || "search" in lower)) continue
+            val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
+            // An id or link cannot be guessed: one the request does not contain was made up. On the S24U
+            // "thanks, that was helpful" became bookmarks(update, id="https://www.example.com/user/data").
+            if (isId) {
+                if (text.isNotBlank() && !turn.lowercase().contains(text.trim().lowercase())) {
+                    return "'$name' in ${call.name} is '$text', which the request does not contain"
+                }
+                continue
+            }
+            val missing = searchWords(text).filterNot { it in said || it in SEARCH_PADDING }
+            if (missing.isNotEmpty()) {
+                return "'$name' in ${call.name} uses words the request never said: ${missing.joinToString(", ")}"
+            }
+        }
+    }
+    return null
+}
+
+private fun searchWords(text: String): Set<String> =
+    text.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.map {
+        if (it.length > 3 && it.endsWith("s") && !it.endsWith("ss")) it.dropLast(1) else it
+    }.toSet()
+
+/** Words a search adds without changing what it means. */
+private val SEARCH_PADDING = setOf(
+    "the", "and", "for", "with", "from", "some", "music", "song", "track", "audio", "video", "playlist",
+    "near", "nearby", "best", "top", "latest", "new", "online",
+)
