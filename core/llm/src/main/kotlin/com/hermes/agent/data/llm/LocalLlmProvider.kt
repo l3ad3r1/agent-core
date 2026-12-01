@@ -2,6 +2,7 @@ package com.hermes.agent.data.llm
 import com.hermes.agent.domain.llm.*
 import com.hermes.agent.domain.settings.*
 
+import com.hermes.agent.data.agent.ToolCallPrompt
 import com.hermes.agent.domain.tool.ToolDescriptor
 import com.hermes.agent.domain.tool.ToolParameterType
 import javax.inject.Inject
@@ -317,6 +318,15 @@ class LocalLlmProvider @Inject constructor(
             emit(LlmStreamChunk.Error("The local model needs a user or tool message."))
             return@flow
         }
+        // Debuggable builds only: the exact prompt the on-device model gets, for matching training data to it.
+        // FileLogTree keeps the whole text (logcat cuts a line at ~4 KB); it carries what the user typed, so
+        // release builds never write it.
+        if (runCatching { localLlmManager.isDebuggable }.getOrDefault(false)) {
+            timber.log.Timber.tag("LocalPrompt").d(
+                "system (%d chars):\n%s\n---- user turn:\n%s\n---- end",
+                prompt.system.length, prompt.system, prompt.conversation,
+            )
+        }
         val received = StringBuilder()
         var emitted = 0
         try {
@@ -394,41 +404,64 @@ internal fun localArgumentNote(tool: ToolDescriptor): String {
     }
 }
 
-private fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescriptor>): List<LlmMessage> {
+/** The whole first system block the local model may get; [buildLocalPrompt] cuts anything longer from the end. */
+internal const val LOCAL_SYSTEM_MAX_CHARS = 3_000
+
+/** Room the tool list may take inside [LOCAL_SYSTEM_MAX_CHARS]; the persona gets the rest. */
+internal const val LOCAL_TOOL_BLOCK_MAX_CHARS = 2_000
+
+private const val LOCAL_TOOL_CALL_HOWTO =
+    "To call a tool, reply with exactly " +
+        "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>. " +
+        "Put every argument the tool lists as required inside `arguments`. " +
+        "For example: " +
+        "<tool_call>{\"name\":\"todo\",\"arguments\":" +
+        "{\"action\":\"create\",\"title\":\"Buy milk\"}}</tool_call>. " +
+        "Write nothing else on that turn — no heading, no explanation. " +
+        "Otherwise answer normally. Never invent a tool name."
+
+/**
+ * The local model's system block: the agent's persona, then the tools it may call.
+ *
+ * The tool list used to be appended after the whole cloud system prompt, which already carries the cloud
+ * model's own tool-calling section ([ToolCallPrompt.INSTRUCTION], ~1.1 KB). [buildLocalPrompt] then cut the
+ * block to 3,000 characters from the end, so the list lost all but its first few tools and the closing
+ * "how to call a tool" line: the local model was told to call tools it could not see. Now the cloud section
+ * is dropped here (this list says the same for the local model), the list gets up to
+ * [LOCAL_TOOL_BLOCK_MAX_CHARS] filled tool by tool, and only the persona is shortened to make it all fit.
+ */
+internal fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescriptor>): List<LlmMessage> {
     // A 1B model cannot juggle a large tool catalogue, and every extra line is
     // prefill the device pays for on a path that already risks a watchdog kill.
     // Cap the count and trim each description.
-    val listed = tools.take(MAX_LOCAL_TOOLS)
+    val lines = tools.take(MAX_LOCAL_TOOLS).map { tool ->
+        "- ${tool.name}: ${tool.description.substringBefore('\n').take(100)}${localArgumentNote(tool)}"
+    }
+    val header = "You may use only the tools listed below."
+    val fixed = header.length + LOCAL_TOOL_CALL_HOWTO.length + 120
+    val listed = mutableListOf<String>()
+    for (line in lines) {
+        if (listed.isNotEmpty() && fixed + listed.sumOf { it.length + 1 } + line.length > LOCAL_TOOL_BLOCK_MAX_CHARS) break
+        listed += if (listed.isEmpty()) line.take(LOCAL_TOOL_BLOCK_MAX_CHARS - fixed) else line
+    }
     val instruction = buildString {
-        appendLine("You may use only the tools listed below.")
-        listed.forEach { tool ->
-            append("- ").append(tool.name).append(": ")
-            append(tool.description.substringBefore('\n').take(100))
-            append(localArgumentNote(tool))
-            appendLine()
-        }
+        appendLine(header)
+        listed.forEach { appendLine(it) }
         if (tools.size > listed.size) {
             appendLine("(${tools.size - listed.size} more tools are available but not listed here.)")
         }
-        append(
-            "To call a tool, reply with exactly " +
-                "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>. " +
-                "Put every argument the tool lists as required inside `arguments`. " +
-                "For example: " +
-                "<tool_call>{\"name\":\"todo\",\"arguments\":" +
-                "{\"action\":\"create\",\"title\":\"Buy milk\"}}</tool_call>. " +
-                "Write nothing else on that turn — no heading, no explanation. " +
-                "Otherwise answer normally. Never invent a tool name.",
-        )
+        append(LOCAL_TOOL_CALL_HOWTO)
     }
     val systemIndex = indexOfFirst { it.role == "system" }
-    return if (systemIndex >= 0) {
-        toMutableList().apply {
-            this[systemIndex] = this[systemIndex].copy(
-                content = this[systemIndex].content + "\n\n" + instruction,
-            )
-        }
-    } else {
-        listOf(LlmMessage(role = "system", content = instruction)) + this
+    if (systemIndex < 0) return listOf(LlmMessage(role = "system", content = instruction)) + this
+    val persona = this[systemIndex].content.replace(ToolCallPrompt.INSTRUCTION, "").trim()
+    val room = LOCAL_SYSTEM_MAX_CHARS - instruction.length - 4
+    val fitted = when {
+        persona.length <= room -> persona
+        room > 0 -> persona.take(room).trimEnd() + "\n…"
+        else -> ""
+    }
+    return toMutableList().apply {
+        this[systemIndex] = this[systemIndex].copy(content = (if (fitted.isBlank()) "" else fitted + "\n\n") + instruction)
     }
 }

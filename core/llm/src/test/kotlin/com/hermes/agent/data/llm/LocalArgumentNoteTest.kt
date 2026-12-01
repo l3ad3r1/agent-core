@@ -37,6 +37,30 @@ class LocalArgumentNoteTest {
         assertEquals("", localArgumentNote(ToolDescriptor("time", "What time is it.", emptyList())))
     }
 
+    @Test fun `a long persona no longer pushes the tool list out of the local prompt`() {
+        val persona = "You are the Jeeves Device Control Agent. " + "Guideline text. ".repeat(140) +
+            com.hermes.agent.data.agent.ToolCallPrompt.INSTRUCTION
+        val tools = (1..8).map { i ->
+            ToolDescriptor("tool_$i", "Does thing number $i.", listOf(
+                ToolParameter("action", ToolParameterType.STRING, "a", required = true, enumValues = listOf("one", "two", "three")),
+                ToolParameter("value", ToolParameterType.INTEGER, "v"),
+            ))
+        }
+        val messages = listOf(
+            com.hermes.agent.domain.llm.LlmMessage("system", persona),
+            com.hermes.agent.domain.llm.LlmMessage("user", "do thing 3"),
+        ).withLocalToolInstructions(tools)
+        val system = messages.first().content
+        assertTrue("fits the cut: ${system.length}", system.length <= LOCAL_SYSTEM_MAX_CHARS)
+        assertTrue("cloud section dropped", !system.contains("# Tool calling"))
+        assertTrue("how-to kept", system.contains("To call a tool, reply with exactly"))
+        (1..8).forEach { assertTrue("tool_$it listed", system.contains("- tool_$it:")) }
+        assertTrue("persona head kept", system.startsWith("You are the Jeeves Device Control Agent."))
+        // buildLocalPrompt keeps the block whole now.
+        val prompt = buildLocalPrompt(messages)
+        assertTrue(prompt.system.contains("- tool_8:") && prompt.system.contains("To call a tool"))
+    }
+
     @Test fun `long value lists are capped`() {
         val big = ToolDescriptor("x", "d", listOf(
             ToolParameter("mode", ToolParameterType.STRING, "m", enumValues = (1..30).map { "v$it" }),
