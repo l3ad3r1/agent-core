@@ -403,7 +403,18 @@ internal fun toolCoverage(tool: ToolDescriptor, turn: String): Double {
 /** Below this share of the request's words, the lead tool is a coincidence, not the request. */
 internal const val MIN_TOOL_COVERAGE = 0.34
 
-private fun requestWords(turn: String): Set<String> = words(turn).filter { it !in RANKING_STOPWORDS }.toSet()
+private fun requestWords(turn: String): Set<String> =
+    words(turn).filter { it !in RANKING_STOPWORDS }.map { REQUEST_SYNONYMS[it] ?: it }.toSet()
+
+/**
+ * Everyday words mapped onto the word the tools use. "torch" is in no description, so "torch on please"
+ * matched nothing and the turn went to the cloud, and "turn off the torch" was led by home_assistant
+ * on "off" alone (S24U, 2026-11-30). Only words that clearly mean one tool's term belong here.
+ */
+private val REQUEST_SYNONYMS = mapOf(
+    "torch" to "flashlight",
+    "brighter" to "brightness", "dimmer" to "brightness", "dim" to "brightness",
+)
 
 /** Whole words, plural-folded ("tracks" -> "track"); substring matching let "install" hit "installed". */
 private fun words(text: String): List<String> =
