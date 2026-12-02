@@ -1,4 +1,5 @@
 package com.hermes.agent.data.llm
+import timber.log.Timber
 import com.hermes.agent.domain.llm.*
 import com.hermes.agent.domain.settings.*
 
@@ -365,9 +366,14 @@ class LocalLlmProvider @Inject constructor(
         val last = messages.lastOrNull()?.takeIf { it.role == "user" } ?: return false
         val turn = withoutReplyInstructions(last.content)
         if (tools.isEmpty() || !isGeneralQuestion(turn)) return false
-        if (tools.any { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE }) return false
-        val best = toolIndex?.rank(turn, tools)?.firstOrNull() ?: return false
-        return best.second < SEMANTIC_ACCEPT_SCORE
+        val byWords = tools.firstOrNull { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE }
+        val best = toolIndex?.rank(turn, tools)?.firstOrNull()
+        val none = byWords == null && best != null && best.second < SEMANTIC_ACCEPT_SCORE
+        Timber.tag("LocalTools").d(
+            "general question: offering %s (words: %s, meaning: %s %.2f)",
+            if (none) "no tools" else "the tools", byWords?.name, best?.first?.name, best?.second ?: -1.0,
+        )
+        return none
     }
 
     override suspend fun completeWithTools(
