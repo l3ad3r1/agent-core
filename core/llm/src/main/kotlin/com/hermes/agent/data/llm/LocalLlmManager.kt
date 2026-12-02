@@ -480,6 +480,26 @@ class LocalLlmManager @Inject constructor(
         }
     }
 
+    /**
+     * Loads the chat model before anything is asked of it. Does nothing when a model already sits
+     * in its slot, it is not downloaded, or memory is short: a preload is a convenience, and must
+     * not get the app killed. Returns true when it loaded the model.
+     */
+    suspend fun preloadChatModel(): Boolean = withContext(Dispatchers.IO) {
+        if (!isModelDownloaded()) return@withContext false
+        modelMutex.withLock {
+            if (engine.state.value.isModelLoaded) return@withLock false
+            val memory = ActivityManager.MemoryInfo()
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+            if (!hasRoomToPreload(memory.availMem, memory.lowMemory, activeModel().sizeBytes)) {
+                Timber.i("Not preloading the chat model: %d MB free", memory.availMem shr 20)
+                return@withLock false
+            }
+            initializeLocked(LocalModelRole.CHAT, engine)
+            true
+        }
+    }
+
     fun generateResponse(systemPrompt: String, userPrompt: String): Flow<String> =
         generateResponse(LocalModelRole.CHAT, systemPrompt, userPrompt)
 
@@ -577,3 +597,9 @@ class LocalLlmManager @Inject constructor(
             }
     }
 }
+
+/** Free memory that must remain, on top of the model itself, for a load nobody asked for yet. */
+private const val PRELOAD_HEADROOM_BYTES = 1L shl 30
+
+fun hasRoomToPreload(availableBytes: Long, lowMemory: Boolean, modelBytes: Long): Boolean =
+    !lowMemory && availableBytes >= modelBytes + PRELOAD_HEADROOM_BYTES
