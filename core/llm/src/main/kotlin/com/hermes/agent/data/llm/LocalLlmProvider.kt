@@ -283,6 +283,7 @@ fun stripLeadingRoleLabel(text: String): String {
 class LocalLlmProvider @Inject constructor(
     private val localLlmManager: LocalLlmManager,
     private val json: Json,
+    private val toolIndex: ToolEmbeddingIndex? = null,
 ) : LlmProvider {
     override val name: String = "On-device model"
     override val isOnDevice: Boolean = true
@@ -355,16 +356,37 @@ class LocalLlmProvider @Inject constructor(
         emit(LlmStreamChunk.Done)
     }
 
+    /**
+     * True for a general question no tool has anything to do with. Deliberately narrow: only a
+     * fresh question, matched by no tool's words, that meaning ranking exists for and is not sure
+     * about, and that is not about the user or about anything current.
+     */
+    private suspend fun needsNoTools(messages: List<LlmMessage>, tools: List<ToolDescriptor>): Boolean {
+        val last = messages.lastOrNull()?.takeIf { it.role == "user" } ?: return false
+        val turn = withoutReplyInstructions(last.content)
+        if (tools.isEmpty() || !isGeneralQuestion(turn)) return false
+        if (tools.any { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE }) return false
+        val best = toolIndex?.rank(turn, tools)?.firstOrNull() ?: return false
+        return best.second < SEMANTIC_ACCEPT_SCORE
+    }
+
     override suspend fun completeWithTools(
         messages: List<LlmMessage>,
         tools: List<ToolDescriptor>,
     ): LlmToolResponse {
-        val augmentedMessages = if (tools.isEmpty()) messages else messages.withLocalToolInstructions(tools)
+        // The phone reads the tool list at about 90 tokens a second: 11 s before "New Delhi".
+        val offered = if (needsNoTools(messages, tools)) emptyList() else tools
+        val augmentedMessages = when {
+            offered.isNotEmpty() -> messages.withLocalToolInstructions(offered)
+            else -> messages.map {
+                if (it.role == "system") it.copy(content = it.content.replace(ToolCallPrompt.INSTRUCTION, "").trim()) else it
+            }
+        }
         val response = complete(augmentedMessages)
         // The advertised names gate the loose-format recovery: a small model
         // that writes its call as a heading and a bare object still lands.
         val split = ReasoningSplitter.split(response.content)
-        val (content, toolCalls) = extractTextToolCalls(split.answer, json, tools.map { it.name }.toSet())
+        val (content, toolCalls) = extractTextToolCalls(split.answer, json, offered.map { it.name }.toSet())
         return LlmToolResponse(
             content = content,
             toolCalls = toolCalls,
@@ -464,4 +486,19 @@ internal fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescript
     return toMutableList().apply {
         this[systemIndex] = this[systemIndex].copy(content = (if (fitted.isBlank()) "" else fitted + "\n\n") + instruction)
     }
+}
+
+private val QUESTION_START = Regex(
+    "^(what|who|why|how|which|where|when|can you explain|explain|define|tell me about)\\b",
+)
+
+/** Words that make a question about the user or the present, which a tool may be needed for. */
+private val PERSONAL_OR_CURRENT = Regex(
+    "\\b(i|my|me|mine|our|we|today|tonight|tomorrow|yesterday|now|current|currently|latest|recent|news|score|price|weather|time|date)\\b",
+)
+
+internal fun isGeneralQuestion(turn: String): Boolean {
+    val t = turn.trim().lowercase()
+    if (!QUESTION_START.containsMatchIn(t)) return false
+    return !PERSONAL_OR_CURRENT.containsMatchIn(t.removePrefix("tell me about"))
 }
