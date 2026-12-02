@@ -31,6 +31,7 @@ class ToolSemanticRoutingTest {
     /** Two concepts: light (axis 0) and weather (axis 1). Text is mapped by keyword. */
     private class FakeEmbeddings(override val isGemmaBacked: Boolean = true) : EmbeddingService {
         override val dimension = 2
+        @Volatile var documents = 0
         private fun vec(t: String): FloatArray {
             val l = t.lowercase()
             return when {
@@ -39,7 +40,8 @@ class ToolSemanticRoutingTest {
                 else -> floatArrayOf(0.1f, 0.1f)
             }
         }
-        override suspend fun embed(text: String) = vec(text)
+        override suspend fun embed(text: String): FloatArray { documents++; return vec(text) }
+        override suspend fun embedQuery(text: String) = vec(text)
     }
 
     private suspend fun ToolEmbeddingIndex.warmed(tools: List<ToolDescriptor>, turn: String): List<Pair<ToolDescriptor, Double>> {
@@ -63,6 +65,31 @@ class ToolSemanticRoutingTest {
         assertNull(index.rank("switch on the lamp", listOf(torch)))
         delay(100)
         assertNull(index.rank("switch on the lamp", listOf(torch)))
+    }
+
+    @Test
+    fun `a shortened description is still the same tool`() = runBlocking {
+        val index = ToolEmbeddingIndex(FakeEmbeddings())
+        index.warmed(listOf(weather, torch), "switch on the lamp")
+        // Turns shorten the tools they judge irrelevant (ToolSchemaDiet): that must not re-index.
+        val short = listOf(weather.copy(description = "Get weather."), torch.copy(description = "Toggle."))
+        assertEquals("device_control", index.rank("switch on the lamp", short)!!.first().first.name)
+    }
+
+    @Test
+    fun `a later process reads the vectors back instead of embedding again`() = runBlocking {
+        val cache = java.io.File.createTempFile("tool_index", ".tsv").apply { delete(); deleteOnExit() }
+        suspend fun indexed(embeddings: FakeEmbeddings): ToolEmbeddingIndex {
+            val index = ToolEmbeddingIndex(embeddings)
+            index.warmUp(listOf(weather, torch), cache)
+            withTimeout(5_000) { while (index.rank("lamp", listOf(weather, torch)) == null || !cache.exists()) delay(20) }
+            return index
+        }
+        indexed(FakeEmbeddings())
+        val second = FakeEmbeddings()
+        val index = indexed(second)
+        assertEquals(0, second.documents)
+        assertEquals("device_control", index.rank("lamp", listOf(weather, torch))!!.first().first.name)
     }
 
     private fun managerReplying(reply: String) = mockk<LocalLlmManager>(relaxed = true) {
