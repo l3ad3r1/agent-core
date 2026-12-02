@@ -69,11 +69,11 @@ object ModelCatalog {
         DownloadableModel(
             id = "wepm-1.0-2b-q4km",
             displayName = "WePocketModel 2B (Q4_K_M)",
-            fileName = "wepm2b-jeeves-Q4_K_M.gguf",
-            url = "https://github.com/l3ad3r1/jeeves-models/releases/download/wepm2b-jeeves/wepm2b-jeeves-Q4_K_M.gguf",
-            sizeBytes = 1_274_389_024L,
-            revision = "wepm2b-jeeves",
-            sha256 = "a86133c65fbfaa993b80478e5f062115157c85c44491ef5f51db2da7b4c70dcb",
+            fileName = "wepm2b-jeeves-ft1-Q4_K_M.gguf",
+            url = "https://github.com/l3ad3r1/jeeves-models/releases/download/wepm2b-jeeves-ft1/wepm2b-jeeves-ft1-Q4_K_M.gguf",
+            sizeBytes = 1_274_389_152L,
+            revision = "wepm2b-jeeves-ft1",
+            sha256 = "d43057661dc10ca21e4a3656f12f2e24925fdc5e64206076ee636afbc8d749bb",
         ),
         DownloadableModel(
             id = "qwen2.5-3b-q4km",
