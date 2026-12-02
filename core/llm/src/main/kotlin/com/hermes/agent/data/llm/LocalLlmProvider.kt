@@ -503,7 +503,7 @@ private val PERSONAL_OR_CURRENT = Regex(
     "\\b(i|my|me|mine|our|we|today|tonight|tomorrow|yesterday|now|current|currently|latest|recent|news|score|price|weather|time|date)\\b",
 )
 
-internal fun isGeneralQuestion(turn: String): Boolean {
+fun isGeneralQuestion(turn: String): Boolean {
     val t = turn.trim().lowercase()
     if (!QUESTION_START.containsMatchIn(t)) return false
     return !PERSONAL_OR_CURRENT.containsMatchIn(t.removePrefix("tell me about"))
