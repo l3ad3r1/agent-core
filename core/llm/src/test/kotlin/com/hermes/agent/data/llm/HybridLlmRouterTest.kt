@@ -528,5 +528,22 @@ class HybridLlmRouterTest {
         assertTrue(decision is RoutingDecision.Unavailable)
     }
 
+    @Test
+    fun `isOnDevicePrimary returns true offline and false with cloud without touching toolCaller`() = runTest {
+        coEvery { local.isAvailable() } returns true
+        coEvery { cloud.isAvailable() } returns false
+        coEvery { specialised.isAvailable() } returns false
+        coEvery { settings.current() } returns UserSettings(cloudEnabled = false, localLlmEnabled = true, onDeviceToolCallerEnabled = true)
+
+        assertTrue(router().isOnDevicePrimary())
+        coVerify(exactly = 0) { toolCaller.isAvailable() }
+
+        coEvery { cloud.isAvailable() } returns true
+        coEvery { settings.current() } returns UserSettings(cloudEnabled = true, cloudApiKey = "sk-test", localLlmEnabled = true)
+
+        org.junit.Assert.assertFalse(router().isOnDevicePrimary())
+        coVerify(exactly = 0) { toolCaller.isAvailable() }
+    }
+
     private fun router() = HybridLlmRouter(cloud, specialised, local, settings, toolCaller)
 }
