@@ -124,7 +124,7 @@ class ToolConfirmationService @Inject constructor(
     }
 
     companion object {
-        const val CONFIRMATION_TIMEOUT_MS = 60_000L
+        const val CONFIRMATION_TIMEOUT_MS = 65_000L
 
         /**
          * How long a background run waits for an answer. Background runs are WorkManager jobs, which
