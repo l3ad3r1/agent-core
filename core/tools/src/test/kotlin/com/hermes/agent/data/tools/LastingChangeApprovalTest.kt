@@ -21,4 +21,18 @@ class LastingChangeApprovalTest {
 
     @Test
     fun memory() = check(MemoryTool(mockk()), listOf("search", "list"), listOf("add", "delete"))
+
+    @Test
+    fun skills() = check(
+        SkillManagerTool(mockk(), dagger.Lazy { mockk() }, mockk(), mockk(relaxed = true)),
+        listOf("list", "view"),
+        listOf("create"),
+    )
+
+    @Test
+    fun schedules() = check(
+        SchedulerTool(mockk(), mockk(relaxed = true)),
+        listOf("list"),
+        listOf("create", "toggle", "delete"),
+    )
 }

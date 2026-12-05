@@ -91,10 +91,10 @@ class SchedulerTool @Inject constructor(
         requiresConfirmation = false,
     )
 
-    // Creating or re-enabling a job adds a prompt that runs unattended on a
-    // schedule, so the user approves it; listing and deleting do not need that.
+    // A job is standing work that runs unattended: the user approves adding, switching
+    // and removing one. Only listing is free.
     override fun requiresConfirmation(arguments: Map<String, JsonElement>): Boolean =
-        (arguments["action"] as? JsonPrimitive)?.contentOrNull in setOf("create", "toggle")
+        (arguments["action"] as? JsonPrimitive)?.contentOrNull != "list"
 
     override suspend fun execute(arguments: Map<String, JsonElement>): ToolResult {
         val start = System.currentTimeMillis()
