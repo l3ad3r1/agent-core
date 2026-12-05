@@ -17,11 +17,8 @@ import com.hermes.agent.util.runCatchingCancellable
  * orchestrator) so the execution path can be unit-tested in isolation
  * and so the orchestrator's main loop stays readable.
  *
- * @property requiresConfirmationGate Called for every tool whose
- *   descriptor declares `requiresConfirmation = true`. The orchestrator
- *   supplies a gate that suspends until the user accepts or rejects the
- *   invocation. Default implementation auto-approves — the orchestrator
- *   overrides this with a real UI-driven gate.
+ * A call that needs confirmation runs only if the gate passed to [execute] says yes; with no
+ * gate it is refused.
  */
 @Singleton
 class ToolCallExecutor @Inject constructor(
@@ -36,6 +33,14 @@ class ToolCallExecutor @Inject constructor(
      */
     fun interface ConfirmationGate {
         suspend fun confirm(call: ToolCall, requiresConfirmation: Boolean): Boolean
+
+        companion object {
+            /** Nobody to ask: a tool that needs approval does not run. */
+            val DENY = ConfirmationGate { _, _ -> false }
+
+            /** Only for a caller that has already applied the execution policy to this call. */
+            val ALREADY_APPROVED = ConfirmationGate { _, _ -> true }
+        }
     }
 
     /**
@@ -47,13 +52,13 @@ class ToolCallExecutor @Inject constructor(
      */
     suspend fun execute(
         call: ToolCall,
-        confirmationGate: ConfirmationGate? = null,
+        confirmationGate: ConfirmationGate = ConfirmationGate.DENY,
     ): ToolResult {
         val tool = registry.byName(call.name)
             ?: return ToolResult.error("unknown tool: ${call.name}")
 
         if (tool.requiresConfirmation(call.arguments)) {
-            val approved = confirmationGate?.confirm(call, requiresConfirmation = true) ?: true
+            val approved = confirmationGate.confirm(call, requiresConfirmation = true)
             if (!approved) {
                 return ToolResult.error("user declined to run tool '${call.name}'")
             }
@@ -107,7 +112,7 @@ class ToolCallExecutor @Inject constructor(
      */
     suspend fun executeAll(
         calls: List<ToolCall>,
-        confirmationGate: ConfirmationGate? = null,
+        confirmationGate: ConfirmationGate = ConfirmationGate.DENY,
     ): List<Pair<ToolCall, ToolResult>> = calls.map { call ->
         call to execute(call, confirmationGate)
     }

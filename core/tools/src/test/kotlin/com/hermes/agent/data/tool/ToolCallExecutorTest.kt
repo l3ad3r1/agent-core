@@ -142,6 +142,22 @@ class ToolCallExecutorTest {
     }
 
     @Test
+    fun `a tool that needs approval does not run when no gate is given`() = runTest {
+        var ran = false
+        val registry = ToolRegistryImpl()
+        registry.register(StubTool(descriptor("guarded", requiresConfirmation = true)) {
+            ran = true
+            ToolResult.ok("ran")
+        })
+        val executor = ToolCallExecutor(registry, fakeRedactor())
+
+        val result = executor.execute(com.hermes.agent.domain.llm.ToolCall("c1", "guarded", emptyMap()))
+
+        assertTrue(!result.success)
+        assertTrue(!ran)
+    }
+
+    @Test
     fun `confirmation gate returning false skips execution`() = runTest {
         val registry = ToolRegistryImpl()
         var executed = false
