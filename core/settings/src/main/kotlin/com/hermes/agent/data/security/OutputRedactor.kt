@@ -1,6 +1,10 @@
 package com.hermes.agent.data.security
 
+import com.hermes.agent.domain.mcp.McpRepository
+import com.hermes.agent.domain.model.ConnectorType
+import com.hermes.agent.domain.repository.ConnectorRepository
 import com.hermes.agent.domain.settings.SettingsRepository
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -15,7 +19,7 @@ import javax.inject.Singleton
  *
  * Two layers:
  *  1. **Known secrets** — the user's configured credentials (cloud/aux API
- *     keys, GitHub PAT) are replaced wherever they appear verbatim.
+ *     keys, connector tokens, MCP server headers) are replaced wherever they appear verbatim.
  *  2. **Pattern heuristics** — common credential shapes (OpenAI `sk-`,
  *     GitHub `ghp_`/`github_pat_`, Slack `xox*-`, Google `AIza`, NVIDIA
  *     `nvapi-`, AWS `AKIA`, bearer tokens) are masked even when they are
@@ -25,6 +29,8 @@ import javax.inject.Singleton
 @Singleton
 class OutputRedactor @Inject constructor(
     private val settingsRepository: SettingsRepository,
+    private val connectorRepository: ConnectorRepository,
+    private val mcpRepository: McpRepository,
 ) {
 
     suspend fun redact(text: String): String {
@@ -50,7 +56,10 @@ class OutputRedactor @Inject constructor(
                     configuredSecrets += profile.apiKey to "${profile.name.lowercase().replace(" ", "-")}-api-key"
                 }
             }
-            configuredSecrets.forEach { (secret, label) ->
+            configuredSecrets += connectorSecrets()
+            configuredSecrets += mcpSecrets()
+            // Longest first, so a whole header goes before the token inside it.
+            configuredSecrets.sortedByDescending { it.first.length }.forEach { (secret, label) ->
                 if (secret.length >= MIN_SECRET_LENGTH && out.contains(secret)) {
                     out = out.replace(secret, "[redacted:$label]")
                 }
@@ -62,7 +71,29 @@ class OutputRedactor @Inject constructor(
         return out
     }
 
+    /** Disabled connectors too: their tokens are just as real. */
+    private suspend fun connectorSecrets(): List<Pair<String, String>> =
+        connectorRepository.observe().first().flatMap { connector ->
+            // A webhook URL carries its token in the path.
+            val urlIsSecret = connector.type == ConnectorType.WEBHOOK || connector.type == ConnectorType.DISCORD
+            connector.config
+                .filterKeys { it in CONNECTOR_SECRET_KEYS || (urlIsSecret && it == "url") }
+                .values.map { it to "connector-secret" }
+        }
+
+    /** Credential-named headers, whole and without their `Bearer` style prefix. */
+    private suspend fun mcpSecrets(): List<Pair<String, String>> =
+        mcpRepository.getAllServers().flatMap { server ->
+            server.headers
+                .filterKeys { CREDENTIAL_HEADER.containsMatchIn(it) }
+                .values.flatMap { value -> listOf(value) + value.split(' ') }
+                .map { it to "mcp-secret" }
+        }
+
     companion object {
+        private val CONNECTOR_SECRET_KEYS = setOf("botToken", "accessToken", "secret")
+        private val CREDENTIAL_HEADER = Regex("(?i)auth|key|token|secret|cookie")
+
         /** Secrets shorter than this are too likely to collide with normal
          *  text (e.g. a 4-char key would redact random substrings). */
         private const val MIN_SECRET_LENGTH = 8

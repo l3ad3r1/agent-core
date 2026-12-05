@@ -1,5 +1,7 @@
 package com.hermes.agent.data.security
 
+import io.mockk.every
+import kotlinx.coroutines.flow.flowOf
 import com.hermes.agent.domain.backup.CredentialsBackup
 import com.hermes.agent.domain.settings.SettingsRepository
 import com.hermes.agent.domain.settings.UserSettings
@@ -56,7 +58,7 @@ class CredentialVaultTest {
     fun `the redactor hides the gateway key and backup passphrase`() = runTest {
         coEvery { settings.current() } returns
             UserSettings(remoteGatewayApiKey = "gateway-secret-123", backupPassphrase = "correct horse battery")
-        val out = OutputRedactor(settings).redact("key gateway-secret-123 pass correct horse battery")
+        val out = OutputRedactor(settings, mockk(relaxed = true) { every { observe() } returns flowOf(emptyList()) }, mockk(relaxed = true)).redact("key gateway-secret-123 pass correct horse battery")
         assertFalse(out, out.contains("gateway-secret-123") || out.contains("correct horse battery"))
     }
 }

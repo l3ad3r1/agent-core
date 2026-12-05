@@ -1,4 +1,6 @@
 package com.hermes.agent.data.tool
+import io.mockk.every
+import kotlinx.coroutines.flow.flowOf
 import com.hermes.agent.domain.llm.*
 
 import com.hermes.agent.data.security.OutputRedactor
@@ -36,7 +38,7 @@ class ToolCallExecutorTest {
     private fun fakeRedactor(settings: UserSettings = UserSettings()): OutputRedactor {
         val repo = mockk<SettingsRepository>(relaxed = true)
         coEvery { repo.current() } returns settings
-        return OutputRedactor(repo)
+        return OutputRedactor(repo, mockk(relaxed = true) { every { observe() } returns flowOf(emptyList()) }, mockk(relaxed = true))
     }
 
     private fun descriptor(name: String, requiresConfirmation: Boolean = false) = ToolDescriptor(
