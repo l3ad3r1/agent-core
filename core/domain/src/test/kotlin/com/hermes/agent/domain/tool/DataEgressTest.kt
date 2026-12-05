@@ -15,6 +15,10 @@ class DataEgressTest {
         listOf("web_fetch", "web_search").forEach { assertTrue(it, DataEgress.sendsOut(it, emptyMap())) }
         assertTrue(DataEgress.sendsOut("vision_analyze", mapOf("image_path" to JsonPrimitive("https://x.test/a.png"))))
         assertFalse(DataEgress.sendsOut("vision_analyze", mapOf("image_path" to JsonPrimitive("/sdcard/a.png"))))
+        listOf("image_url", "image_uri").forEach {
+            assertTrue(it, DataEgress.sendsOut("vision_analyze", mapOf(it to JsonPrimitive("https://x.test/a.png"))))
+        }
+        assertTrue(DataEgress.sendsOut("transcribe_audio", mapOf("audio_url" to JsonPrimitive("HTTPS://x.test/a.mp3"))))
         // Its subagents are checked one web call at a time instead.
         assertFalse(DataEgress.sendsOut("delegate", emptyMap()))
         assertTrue(DataEgress.sendsOut("browser", action("open")))

@@ -35,7 +35,11 @@ object DataEgress {
     private val SENDS_OUT = setOf("web_fetch", "web_search")
 
     /** These take a local file or a URL; a URL is fetched, so it carries text out. */
-    private val URL_ARGUMENT = mapOf("vision_analyze" to "image_path", "transcribe_audio" to "audio_path")
+    // Every name the tools' execute() accepts, not only the one in the descriptor.
+    private val URL_ARGUMENTS = mapOf(
+        "vision_analyze" to listOf("image_path", "image_url", "image_uri"),
+        "transcribe_audio" to listOf("audio_path", "audio_url"),
+    )
 
     /** A call that only writes returns a receipt, not the owner's data, so it marks nothing. */
     fun readsPrivate(toolName: String, arguments: Map<String, JsonElement>): Boolean =
@@ -46,7 +50,8 @@ object DataEgress {
     fun sendsOut(toolName: String, arguments: Map<String, JsonElement>): Boolean =
         toolName in SENDS_OUT ||
             (toolName == "browser" && arguments.text("action") in setOf("open", "type")) ||
-            URL_ARGUMENT[toolName]?.let { arguments.text(it)?.trim()?.startsWith("http", ignoreCase = true) } == true
+            URL_ARGUMENTS[toolName].orEmpty()
+                .any { arguments.text(it)?.trim()?.startsWith("http", ignoreCase = true) == true }
 
     private fun Map<String, JsonElement>.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
