@@ -79,6 +79,11 @@ class MemoryTool @Inject constructor(
         maxResultSizeChars = 4096,
     )
 
+    // A memory outlives the chat that wrote it and shapes later ones, so text read from a web
+    // page must not be able to plant or erase one unseen. Only the reads are listed.
+    override fun requiresConfirmation(arguments: Map<String, JsonElement>): Boolean =
+        (arguments["action"] as? JsonPrimitive)?.contentOrNull !in setOf("search", "list")
+
     override suspend fun execute(arguments: Map<String, JsonElement>): ToolResult {
         val start = System.currentTimeMillis()
         val action = (arguments["action"] as? JsonPrimitive)?.contentOrNull
