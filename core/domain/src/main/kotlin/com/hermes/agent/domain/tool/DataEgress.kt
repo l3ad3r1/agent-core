@@ -19,11 +19,13 @@ import kotlin.coroutines.CoroutineContext
  * ponytail: name lists, not taint tracking. Not covered: data already in the prompt
  * (memories, earlier turns), Home Assistant reads, MCP and script-plugin tools, and the
  * configured model/image/speech providers. Upgrade: an egress/private flag on ToolDescriptor
- * and provenance on history messages.
+ * and provenance on history messages. `notify` is left out because it only reaches the
+ * connectors the owner set up, and the weather lookup because its host is fixed.
  */
 object DataEgress {
     val PRIVATE_READS = setOf(
-        "app_analyze_screen", "bookmarks", "calendar", "contact_lookup", "desktop_bots", "kanban",
+        "app_analyze_screen", "bookmarks", "calendar", "contact_lookup", "contacts_get",
+        "contacts_search", "desktop_bots", "file_list", "file_read", "kanban",
         "memory", "mood", "notes", "presence", "read_file", "read_notifications",
         "search_conversations", "search_files", "search_notes", "session_search", "shell",
         "standing_orders", "termux", "todo", "transcribe_audio", "vision_analyze",
@@ -35,7 +37,11 @@ object DataEgress {
     /** These take a local file or a URL; a URL is fetched, so it carries text out. */
     private val URL_ARGUMENT = mapOf("vision_analyze" to "image_path", "transcribe_audio" to "audio_path")
 
-    fun readsPrivate(toolName: String): Boolean = toolName in PRIVATE_READS
+    /** A call that only writes returns a receipt, not the owner's data, so it marks nothing. */
+    fun readsPrivate(toolName: String, arguments: Map<String, JsonElement>): Boolean =
+        toolName in PRIVATE_READS && arguments.text("action") !in WRITE_ACTIONS
+
+    private val WRITE_ACTIONS = setOf("add", "create", "delete")
 
     fun sendsOut(toolName: String, arguments: Map<String, JsonElement>): Boolean =
         toolName in SENDS_OUT ||

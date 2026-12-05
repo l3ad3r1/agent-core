@@ -272,7 +272,7 @@ class DelegateTool @Inject constructor(
             // descriptor changes later, fail closed instead of approving it.
             confirmationGate = ToolCallExecutor.ConfirmationGate { _, _ -> false },
         )
-        if (result.success && DataEgress.readsPrivate(call.name)) mark?.read?.set(true)
+        if (result.success && DataEgress.readsPrivate(call.name, call.arguments)) mark?.read?.set(true)
         return (if (result.success) result.output else result.errorMessage ?: "(tool error)")
             .ifBlank { "(no output)" }
             .take(CHILD_TOOL_OUTPUT_CAP)

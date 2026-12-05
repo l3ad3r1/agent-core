@@ -23,6 +23,13 @@ class DataEgressTest {
     }
 
     @Test
+    fun `saving something is not a private read`() {
+        assertFalse(DataEgress.readsPrivate("memory", action("add")))
+        assertTrue(DataEgress.readsPrivate("memory", action("search")))
+        assertTrue(DataEgress.readsPrivate("contacts_search", emptyMap()))
+    }
+
+    @Test
     fun `a bridged call is judged as the tool it runs`() {
         val wrapped = ToolCall(
             "1", "tool_call",
