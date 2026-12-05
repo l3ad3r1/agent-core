@@ -1,5 +1,7 @@
 package com.hermes.agent.data.tools
 
+import com.hermes.agent.domain.tool.DataEgress
+import com.hermes.agent.domain.tool.PrivateDataMark
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.coroutineScope
@@ -260,12 +262,17 @@ class DelegateTool @Inject constructor(
         if (!DelegateChildCapabilities.allows(call.name)) {
             return "[tool '${call.name}' is not available to subagents]"
         }
+        val mark = currentCoroutineContext()[PrivateDataMark]
+        if (mark?.read?.get() == true && DataEgress.sendsOut(call.name, call.arguments)) {
+            return "[refused: this turn has read private data, so a subagent cannot use ${call.name}]"
+        }
         val result = toolCallExecutor.get().execute(
             call = call,
             // The child allowlist contains only non-confirming read tools. If a
             // descriptor changes later, fail closed instead of approving it.
             confirmationGate = ToolCallExecutor.ConfirmationGate { _, _ -> false },
         )
+        if (result.success && DataEgress.readsPrivate(call.name)) mark?.read?.set(true)
         return (if (result.success) result.output else result.errorMessage ?: "(tool error)")
             .ifBlank { "(no output)" }
             .take(CHILD_TOOL_OUTPUT_CAP)

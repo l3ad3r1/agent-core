@@ -135,6 +135,37 @@ class DelegateChildCapabilitiesTest {
     }
 
     @Test
+    fun `a subagent cannot reach the web once the turn has read private data`() = runTest {
+        var round = 0
+        val provider = mockk<LlmProvider>()
+        coEvery { provider.completeWithTools(any(), any()) } answers {
+            if (round++ == 0) {
+                LlmToolResponse("", listOf(ToolCall("c", "web_fetch", emptyMap())), 0, "test", "tool_calls")
+            } else {
+                LlmToolResponse("done", emptyList(), 0, "test", "stop")
+            }
+        }
+        val router = mockk<LlmRouter>()
+        coEvery { router.route(any(), any()) } returns RoutingDecision.Ready(provider, "test")
+        val registry = mockk<ToolRegistry>()
+        every { registry.all() } returns emptyList()
+        val executor = mockk<ToolCallExecutor>()
+        val delegate = DelegateTool(
+            router = router,
+            toolRegistry = dagger.Lazy { registry },
+            toolCallExecutor = dagger.Lazy { executor },
+            agentTaskRepository = dagger.Lazy { mockk<AgentTaskRepository>(relaxed = true) },
+            productIdentity = ProductIdentity("Hermes", "hermes_notify"),
+        )
+        val mark = com.hermes.agent.domain.tool.PrivateDataMark().apply { read.set(true) }
+
+        kotlinx.coroutines.withContext(mark) { delegate.execute(mapOf("prompt" to JsonPrimitive("look it up"))) }
+
+        coVerify(exactly = 2) { provider.completeWithTools(any(), any()) }
+        coVerify(exactly = 0) { executor.execute(any(), any()) }
+    }
+
+    @Test
     fun `background delegation queues tasks instead of running subagents`() = runTest {
         val router = mockk<com.hermes.agent.data.llm.LlmRouter>()
         val registry = mockk<ToolRegistry>()
