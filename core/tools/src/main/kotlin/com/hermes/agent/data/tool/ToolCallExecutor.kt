@@ -1,6 +1,9 @@
 package com.hermes.agent.data.tool
 
 import com.hermes.agent.domain.llm.ToolCall
+import com.hermes.agent.domain.tool.DataEgress
+import kotlinx.serialization.json.JsonElement
+import java.net.URLDecoder
 import com.hermes.agent.data.security.OutputRedactor
 import com.hermes.agent.domain.tool.ToolResult
 import com.hermes.agent.domain.tool.ToolRegistry
@@ -43,6 +46,15 @@ class ToolCallExecutor @Inject constructor(
         }
     }
 
+    /** Fails closed: if the stored secrets cannot be read, nothing goes out. */
+    private suspend fun secretIn(arguments: Map<String, JsonElement>): String? {
+        val text = DataEgress.argumentText(arguments)
+        // ponytail: verbatim and percent-encoded only; base64 or split secrets pass.
+        val decoded = runCatching { URLDecoder.decode(text, "UTF-8") }.getOrDefault(text)
+        return runCatchingCancellable { redactor.knownSecretIn(text) ?: redactor.knownSecretIn(decoded) }
+            .getOrElse { "could not check" }
+    }
+
     /**
      * Run a single tool call to completion.
      *
@@ -61,6 +73,17 @@ class ToolCallExecutor @Inject constructor(
             val approved = confirmationGate.confirm(call, requiresConfirmation = true)
             if (!approved) {
                 return ToolResult.error("user declined to run tool '${call.name}'")
+            }
+        }
+
+        val (target, targetArguments) = DataEgress.target(call)
+        if (DataEgress.sendsOut(target, targetArguments)) {
+            secretIn(targetArguments)?.let { label ->
+                Timber.tag("ToolExec").w("blocked '%s': arguments carry the stored %s", target, label)
+                return ToolResult.error(
+                    "BLOCKED: '$target' was not run because its arguments contain a stored secret " +
+                        "($label). Nothing was sent. Tell the user this was blocked and why.",
+                )
             }
         }
 

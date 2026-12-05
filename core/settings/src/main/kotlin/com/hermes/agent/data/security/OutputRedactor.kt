@@ -40,35 +40,41 @@ class OutputRedactor @Inject constructor(
         // Layer 1: literal configured secrets.
         // Without configured credentials, heuristic-only redaction can leak arbitrary secrets.
         // Callers must fail closed if settings cannot be read; cancellation also propagates.
-        val settings = settingsRepository.current()
-        run {
-            val configuredSecrets = mutableListOf<Pair<String, String>>()
-            if (settings.cloudApiKey.isNotBlank()) configuredSecrets += settings.cloudApiKey to "cloud-api-key"
-            if (settings.auxApiKey.isNotBlank()) configuredSecrets += settings.auxApiKey to "aux-api-key"
-            if (settings.apiServerKey.isNotBlank()) configuredSecrets += settings.apiServerKey to "api-server-key"
-            if (settings.sshPassword.isNotBlank()) configuredSecrets += settings.sshPassword to "ssh-password"
-            if (settings.telegramBotToken.isNotBlank()) configuredSecrets += settings.telegramBotToken to "telegram-bot-token"
-            if (settings.homeAssistantToken.isNotBlank()) configuredSecrets += settings.homeAssistantToken to "home-assistant-token"
-            if (settings.remoteGatewayApiKey.isNotBlank()) configuredSecrets += settings.remoteGatewayApiKey to "remote-gateway-api-key"
-            if (settings.backupPassphrase.isNotBlank()) configuredSecrets += settings.backupPassphrase to "backup-passphrase"
-            settings.cloudProviderProfiles.forEach { profile ->
-                if (profile.apiKey.isNotBlank()) {
-                    configuredSecrets += profile.apiKey to "${profile.name.lowercase().replace(" ", "-")}-api-key"
-                }
-            }
-            configuredSecrets += connectorSecrets()
-            configuredSecrets += mcpSecrets()
-            // Longest first, so a whole header goes before the token inside it.
-            configuredSecrets.sortedByDescending { it.first.length }.forEach { (secret, label) ->
-                if (secret.length >= MIN_SECRET_LENGTH && out.contains(secret)) {
-                    out = out.replace(secret, "[redacted:$label]")
-                }
-            }
+        // Longest first, so a whole header goes before the token inside it.
+        knownSecrets().sortedByDescending { it.first.length }.forEach { (secret, label) ->
+            if (out.contains(secret)) out = out.replace(secret, "[redacted:$label]")
         }
 
         // Layer 2: credential-shaped patterns.
         out = maskShapes(out)
         return out
+    }
+
+    /**
+     * Which of the owner's stored secrets appears verbatim, if any, for refusing to send it out.
+     * Stored values only: the shape patterns would refuse ordinary URLs with `password=` in them.
+     */
+    suspend fun knownSecretIn(text: String): String? =
+        knownSecrets().firstOrNull { (secret, _) -> text.contains(secret) }?.second
+
+    private suspend fun knownSecrets(): List<Pair<String, String>> {
+        val settings = settingsRepository.current()
+        val secrets = mutableListOf(
+            settings.cloudApiKey to "cloud-api-key",
+            settings.auxApiKey to "aux-api-key",
+            settings.apiServerKey to "api-server-key",
+            settings.sshPassword to "ssh-password",
+            settings.telegramBotToken to "telegram-bot-token",
+            settings.homeAssistantToken to "home-assistant-token",
+            settings.remoteGatewayApiKey to "remote-gateway-api-key",
+            settings.backupPassphrase to "backup-passphrase",
+        )
+        settings.cloudProviderProfiles.forEach { profile ->
+            secrets += profile.apiKey to "${profile.name.lowercase().replace(" ", "-")}-api-key"
+        }
+        secrets += connectorSecrets()
+        secrets += mcpSecrets()
+        return secrets.filter { it.first.length >= MIN_SECRET_LENGTH && it.first.isNotBlank() }
     }
 
     /** Disabled connectors too: their tokens are just as real. */

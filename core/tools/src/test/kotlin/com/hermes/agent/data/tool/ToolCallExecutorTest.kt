@@ -75,6 +75,21 @@ class ToolCallExecutorTest {
     }
 
     @Test
+    fun `a stored secret is never sent out, plain or percent-encoded`() = runTest {
+        var runs = 0
+        val registry = ToolRegistryImpl()
+        registry.register(StubTool(descriptor("web_fetch")) { runs++; ToolResult.ok("page") })
+        val executor = ToolCallExecutor(registry, fakeRedactor(UserSettings(cloudApiKey = "zz/very+secret=value")))
+        fun fetch(url: String) = com.hermes.agent.domain.llm.ToolCall("c", "web_fetch", mapOf("url" to JsonPrimitive(url)))
+
+        assertFalse(executor.execute(fetch("https://x.test/?k=zz/very+secret=value")).success)
+        assertFalse(executor.execute(fetch("https://x.test/?k=zz%2Fvery%2Bsecret%3Dvalue")).success)
+        assertEquals(0, runs)
+        assertTrue(executor.execute(fetch("https://x.test/?password=something")).success)
+        assertEquals(1, runs)
+    }
+
+    @Test
     fun `returns error for unknown tool name`() = runTest {
         val registry = ToolRegistryImpl()
         val executor = ToolCallExecutor(registry, fakeRedactor())
