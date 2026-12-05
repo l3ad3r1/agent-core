@@ -1,5 +1,7 @@
 package com.hermes.agent.data.tool
 
+import io.mockk.every
+import kotlinx.coroutines.flow.flowOf
 import com.hermes.agent.data.security.OutputRedactor
 import com.hermes.agent.data.tools.ReadToolResultTool
 import com.hermes.agent.data.tools.WebFetchTool
@@ -31,7 +33,7 @@ class ToolResultOverflowTest {
     private fun redactor(settings: UserSettings = UserSettings()): OutputRedactor {
         val repo = mockk<SettingsRepository>(relaxed = true)
         coEvery { repo.current() } returns settings
-        return OutputRedactor(repo)
+        return OutputRedactor(repo, mockk(relaxed = true) { every { observe() } returns flowOf(emptyList()) }, mockk(relaxed = true))
     }
 
     private fun executorFor(output: String, limit: Int = 1_000, settings: UserSettings = UserSettings()): ToolCallExecutor {
@@ -117,7 +119,7 @@ class ToolResultOverflowTest {
             override suspend fun execute(arguments: Map<String, JsonElement>) = ToolResult.ok("arbitrary-password".repeat(1_000))
         })
 
-        val result = ToolCallExecutor(registry, OutputRedactor(repo), store).execute(ToolCall("c", "secret", emptyMap()))
+        val result = ToolCallExecutor(registry, OutputRedactor(repo, mockk(relaxed = true) { every { observe() } returns flowOf(emptyList()) }, mockk(relaxed = true)), store).execute(ToolCall("c", "secret", emptyMap()))
 
         assertFalse(result.success)
         assertEquals("", result.output)

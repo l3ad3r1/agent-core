@@ -1,4 +1,6 @@
 package com.hermes.agent.data.tool
+import io.mockk.every
+import kotlinx.coroutines.flow.flowOf
 import com.hermes.agent.domain.llm.*
 
 import com.hermes.agent.data.security.OutputRedactor
@@ -36,7 +38,7 @@ class ToolCallExecutorTest {
     private fun fakeRedactor(settings: UserSettings = UserSettings()): OutputRedactor {
         val repo = mockk<SettingsRepository>(relaxed = true)
         coEvery { repo.current() } returns settings
-        return OutputRedactor(repo)
+        return OutputRedactor(repo, mockk(relaxed = true) { every { observe() } returns flowOf(emptyList()) }, mockk(relaxed = true))
     }
 
     private fun descriptor(name: String, requiresConfirmation: Boolean = false) = ToolDescriptor(
@@ -70,6 +72,21 @@ class ToolCallExecutorTest {
         )
         assertTrue(result.success)
         assertEquals("got x=hello", result.output)
+    }
+
+    @Test
+    fun `a stored secret is never sent out, plain or percent-encoded`() = runTest {
+        var runs = 0
+        val registry = ToolRegistryImpl()
+        registry.register(StubTool(descriptor("web_fetch")) { runs++; ToolResult.ok("page") })
+        val executor = ToolCallExecutor(registry, fakeRedactor(UserSettings(cloudApiKey = "zz/very+secret=value")))
+        fun fetch(url: String) = com.hermes.agent.domain.llm.ToolCall("c", "web_fetch", mapOf("url" to JsonPrimitive(url)))
+
+        assertFalse(executor.execute(fetch("https://x.test/?k=zz/very+secret=value")).success)
+        assertFalse(executor.execute(fetch("https://x.test/?k=zz%2Fvery%2Bsecret%3Dvalue")).success)
+        assertEquals(0, runs)
+        assertTrue(executor.execute(fetch("https://x.test/?password=something")).success)
+        assertEquals(1, runs)
     }
 
     @Test
@@ -139,6 +156,22 @@ class ToolCallExecutorTest {
         assertTrue(gateCalled)
         assertTrue(result.success)
         assertTrue(executed)
+    }
+
+    @Test
+    fun `a tool that needs approval does not run when no gate is given`() = runTest {
+        var ran = false
+        val registry = ToolRegistryImpl()
+        registry.register(StubTool(descriptor("guarded", requiresConfirmation = true)) {
+            ran = true
+            ToolResult.ok("ran")
+        })
+        val executor = ToolCallExecutor(registry, fakeRedactor())
+
+        val result = executor.execute(com.hermes.agent.domain.llm.ToolCall("c1", "guarded", emptyMap()))
+
+        assertTrue(!result.success)
+        assertTrue(!ran)
     }
 
     @Test

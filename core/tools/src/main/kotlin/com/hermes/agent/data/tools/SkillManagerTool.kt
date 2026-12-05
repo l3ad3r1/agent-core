@@ -106,6 +106,10 @@ class SkillManagerTool @Inject constructor(
         capabilities = setOf("skills", "deferrable"),
     )
 
+    // A saved skill is instructions the agent follows in later chats: the user approves it.
+    override fun requiresConfirmation(arguments: Map<String, JsonElement>): Boolean =
+        (arguments["action"] as? JsonPrimitive)?.contentOrNull !in setOf("list", "view")
+
     override suspend fun execute(arguments: Map<String, JsonElement>): ToolResult {
         val start = System.currentTimeMillis()
         val action = (arguments["action"] as? JsonPrimitive)?.contentOrNull

@@ -1,6 +1,10 @@
 package com.hermes.agent.data.security
 
+import com.hermes.agent.domain.mcp.McpRepository
+import com.hermes.agent.domain.model.ConnectorType
+import com.hermes.agent.domain.repository.ConnectorRepository
 import com.hermes.agent.domain.settings.SettingsRepository
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -15,7 +19,7 @@ import javax.inject.Singleton
  *
  * Two layers:
  *  1. **Known secrets** — the user's configured credentials (cloud/aux API
- *     keys, GitHub PAT) are replaced wherever they appear verbatim.
+ *     keys, connector tokens, MCP server headers) are replaced wherever they appear verbatim.
  *  2. **Pattern heuristics** — common credential shapes (OpenAI `sk-`,
  *     GitHub `ghp_`/`github_pat_`, Slack `xox*-`, Google `AIza`, NVIDIA
  *     `nvapi-`, AWS `AKIA`, bearer tokens) are masked even when they are
@@ -25,6 +29,8 @@ import javax.inject.Singleton
 @Singleton
 class OutputRedactor @Inject constructor(
     private val settingsRepository: SettingsRepository,
+    private val connectorRepository: ConnectorRepository,
+    private val mcpRepository: McpRepository,
 ) {
 
     suspend fun redact(text: String): String {
@@ -34,27 +40,9 @@ class OutputRedactor @Inject constructor(
         // Layer 1: literal configured secrets.
         // Without configured credentials, heuristic-only redaction can leak arbitrary secrets.
         // Callers must fail closed if settings cannot be read; cancellation also propagates.
-        val settings = settingsRepository.current()
-        run {
-            val configuredSecrets = mutableListOf<Pair<String, String>>()
-            if (settings.cloudApiKey.isNotBlank()) configuredSecrets += settings.cloudApiKey to "cloud-api-key"
-            if (settings.auxApiKey.isNotBlank()) configuredSecrets += settings.auxApiKey to "aux-api-key"
-            if (settings.apiServerKey.isNotBlank()) configuredSecrets += settings.apiServerKey to "api-server-key"
-            if (settings.sshPassword.isNotBlank()) configuredSecrets += settings.sshPassword to "ssh-password"
-            if (settings.telegramBotToken.isNotBlank()) configuredSecrets += settings.telegramBotToken to "telegram-bot-token"
-            if (settings.homeAssistantToken.isNotBlank()) configuredSecrets += settings.homeAssistantToken to "home-assistant-token"
-            if (settings.remoteGatewayApiKey.isNotBlank()) configuredSecrets += settings.remoteGatewayApiKey to "remote-gateway-api-key"
-            if (settings.backupPassphrase.isNotBlank()) configuredSecrets += settings.backupPassphrase to "backup-passphrase"
-            settings.cloudProviderProfiles.forEach { profile ->
-                if (profile.apiKey.isNotBlank()) {
-                    configuredSecrets += profile.apiKey to "${profile.name.lowercase().replace(" ", "-")}-api-key"
-                }
-            }
-            configuredSecrets.forEach { (secret, label) ->
-                if (secret.length >= MIN_SECRET_LENGTH && out.contains(secret)) {
-                    out = out.replace(secret, "[redacted:$label]")
-                }
-            }
+        // Longest first, so a whole header goes before the token inside it.
+        knownSecrets().sortedByDescending { it.first.length }.forEach { (secret, label) ->
+            if (out.contains(secret)) out = out.replace(secret, "[redacted:$label]")
         }
 
         // Layer 2: credential-shaped patterns.
@@ -62,7 +50,56 @@ class OutputRedactor @Inject constructor(
         return out
     }
 
+    /**
+     * Which of the owner's stored secrets appears verbatim, if any, for refusing to send it out.
+     * Stored values only: the shape patterns would refuse ordinary URLs with `password=` in them.
+     */
+    suspend fun knownSecretIn(text: String): String? =
+        knownSecrets().firstOrNull { (secret, _) -> text.contains(secret) }?.second
+
+    private suspend fun knownSecrets(): List<Pair<String, String>> {
+        val settings = settingsRepository.current()
+        val secrets = mutableListOf(
+            settings.cloudApiKey to "cloud-api-key",
+            settings.auxApiKey to "aux-api-key",
+            settings.apiServerKey to "api-server-key",
+            settings.sshPassword to "ssh-password",
+            settings.telegramBotToken to "telegram-bot-token",
+            settings.homeAssistantToken to "home-assistant-token",
+            settings.remoteGatewayApiKey to "remote-gateway-api-key",
+            settings.backupPassphrase to "backup-passphrase",
+        )
+        settings.cloudProviderProfiles.forEach { profile ->
+            secrets += profile.apiKey to "${profile.name.lowercase().replace(" ", "-")}-api-key"
+        }
+        secrets += connectorSecrets()
+        secrets += mcpSecrets()
+        return secrets.filter { it.first.length >= MIN_SECRET_LENGTH && it.first.isNotBlank() }
+    }
+
+    /** Disabled connectors too: their tokens are just as real. */
+    private suspend fun connectorSecrets(): List<Pair<String, String>> =
+        connectorRepository.observe().first().flatMap { connector ->
+            // A webhook URL carries its token in the path.
+            val urlIsSecret = connector.type == ConnectorType.WEBHOOK || connector.type == ConnectorType.DISCORD
+            connector.config
+                .filterKeys { it in CONNECTOR_SECRET_KEYS || (urlIsSecret && it == "url") }
+                .values.map { it to "connector-secret" }
+        }
+
+    /** Credential-named headers, whole and without their `Bearer` style prefix. */
+    private suspend fun mcpSecrets(): List<Pair<String, String>> =
+        mcpRepository.getAllServers().flatMap { server ->
+            server.headers
+                .filterKeys { CREDENTIAL_HEADER.containsMatchIn(it) }
+                .values.flatMap { value -> listOf(value) + value.split(' ') }
+                .map { it to "mcp-secret" }
+        }
+
     companion object {
+        private val CONNECTOR_SECRET_KEYS = setOf("botToken", "accessToken", "secret")
+        private val CREDENTIAL_HEADER = Regex("(?i)auth|key|token|secret|cookie")
+
         /** Secrets shorter than this are too likely to collide with normal
          *  text (e.g. a 4-char key would redact random substrings). */
         private const val MIN_SECRET_LENGTH = 8

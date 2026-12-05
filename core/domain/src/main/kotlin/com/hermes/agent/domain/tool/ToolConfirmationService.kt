@@ -59,7 +59,7 @@ class ToolConfirmationService @Inject constructor(
         // is on - a wrong light is an annoyance, a wrong lock is not.
         if (isHomeAssistantControl(call) && authorizationSettings.autoApproveHomeAssistantControl()) {
             val domain = homeAssistantDomainOf(call)
-            if (domain != null && domain in HIGH_RISK_HA_DOMAINS) {
+            if (isHighRiskHomeAssistantCall(call, domain)) {
                 Timber.tag("ToolConfirmation")
                     .i("Confirming high-risk HA domain=%s despite auto-approve", domain)
             } else {
@@ -169,7 +169,33 @@ class ToolConfirmationService @Inject constructor(
          * getting it wrong is not recoverable by repeating the command: an unlocked
          * door or a disarmed alarm is a security event, not a wrong light.
          */
-        val HIGH_RISK_HA_DOMAINS = setOf("lock", "alarm_control_panel", "cover", "vacuum")
+        val HIGH_RISK_HA_DOMAINS = setOf(
+            "lock", "alarm_control_panel", "cover", "vacuum",
+            // These run whatever the owner wired into them, which may be any of the above.
+            "script", "scene", "automation",
+        )
+
+        private val ENTITY_SWITCH_SERVICES = setOf("turn_on", "turn_off", "toggle")
+
+        /**
+         * Calls that keep asking even with HA auto-approve on. Of the generic
+         * `homeassistant.*` services only turn_on/off/toggle may pass, and only as safe as
+         * the one entity they name: with none, or with extra targets in `data`, ask.
+         * Everything else there (restart, stop, ...) acts on the whole house and always asks.
+         */
+        fun isHighRiskHomeAssistantCall(call: ToolCall, domain: String? = homeAssistantDomainOf(call)): Boolean {
+            if (domain != null && domain in HIGH_RISK_HA_DOMAINS) return true
+            if (domain != "homeassistant") return false
+            // Normalised the same way HomeAssistantTool does before it calls the service.
+            val service = (call.arguments["service"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
+            if (service !in ENTITY_SWITCH_SERVICES) return true
+            if (!(call.arguments["data"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return true
+            val entityDomain = (call.arguments["entity_id"] as? JsonPrimitive)?.contentOrNull
+                ?.substringBefore('.', "")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                ?: return true
+            // The generic switches expand a group to its members, which may include any of these.
+            return entityDomain in HIGH_RISK_HA_DOMAINS || entityDomain == "group"
+        }
 
         /** True for a home_assistant call whose action changes state. */
         fun isHomeAssistantControl(call: ToolCall): Boolean {
