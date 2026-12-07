@@ -110,6 +110,18 @@ class ConversationCompressor @Inject constructor(
         return text
     }
 
+    /**
+     * What [brief] already knows about [older], without asking a model: the cached brief and the
+     * turns it does not cover, or just the newest of them before the first brief exists. For a
+     * reply that should not wait for a summary; call [brief] afterwards to bring the cache up.
+     */
+    fun briefWithoutInference(conversationId: String, older: List<LlmMessage>): String? {
+        if (older.size < MIN_OLDER_MESSAGES) return null
+        val cached = cache[conversationId]?.takeIf { it.coveredCount <= older.size }
+        val tail = render(older.drop(cached?.coveredCount ?: 0)).takeLast(UNSUMMARISED_CHARS)
+        return listOfNotNull(cached?.text, tail.takeIf { it.isNotBlank() }).joinToString("\n\n")
+    }
+
     /** A reply that is not a summary at all (refusal, relay error, error page) must not replace the brief. */
     private fun isUsableBrief(text: String): Boolean = GeneratedTextGuard.isUsable(text)
 
@@ -133,6 +145,9 @@ class ConversationCompressor @Inject constructor(
 
         /** Merge early when the verbatim tail gets long, whatever its count. */
         const val TAIL_CHARS = 2_000
+
+        /** How much unsummarised talk goes along when no model is asked: the phone reads all of it. */
+        const val UNSUMMARISED_CHARS = 600
         const val PER_MESSAGE_CHARS = 2_000
         const val TRANSCRIPT_CHARS = 24_000
 

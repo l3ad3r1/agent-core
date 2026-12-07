@@ -19,7 +19,7 @@ data class DeterministicPhoneCommand(
 class DeterministicPhoneCommandRouter @Inject constructor() {
 
     fun match(input: String): DeterministicPhoneCommand? {
-        val text = input.trim()
+        val text = withoutPoliteness(input)
         val lower = text.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 
         TIMER.matchEntire(lower)?.let { match ->
@@ -74,11 +74,17 @@ class DeterministicPhoneCommandRouter @Inject constructor() {
         when (lower) {
             "play music", "pause music", "play or pause music" ->
                 return command("media_control", AgentRole.DEVICE_CONTROL, "action" to "play_pause")
-            "next song", "next track", "skip song" ->
+            "next song", "next track", "skip song", "play next", "play next song", "play next track",
+            "play the next song", "play the next track" ->
                 return command("media_control", AgentRole.DEVICE_CONTROL, "action" to "next")
-            "previous song", "previous track" ->
+            "previous song", "previous track", "play previous song", "play previous track",
+            "play the previous song", "play the previous track", "play the last song again",
+            "play the song before this" ->
                 return command("media_control", AgentRole.DEVICE_CONTROL, "action" to "previous")
         }
+        // "play it again", "play music where I left off": about what was playing, not a title to
+        // search for. Searching for those words is worse than letting a model read them.
+        if (NOT_A_TITLE.containsMatchIn(lower)) return null
         PLAY_SEARCH.matchEntire(text)?.let { match ->
             return command("media_control", AgentRole.DEVICE_CONTROL,
                 "action" to "play_search", "query" to match.groupValues[1].trim())
@@ -95,6 +101,16 @@ class DeterministicPhoneCommandRouter @Inject constructor() {
         return null
     }
 
+    /** The command itself: "Hey Jeeves, can you turn on the torch, please?" is "turn on the torch". */
+    private fun withoutPoliteness(input: String): String {
+        var text = input.trim().trimEnd('.', '!', '?', ',', ' ')
+        while (true) {
+            val next = text.replaceFirst(LEADING_FILLER, "").replaceFirst(TRAILING_FILLER, "")
+            if (next == text) return text
+            text = next
+        }
+    }
+
     private fun command(tool: String, role: AgentRole, vararg arguments: Pair<String, Any>): DeterministicPhoneCommand {
         val json = arguments.associate { (key, value) ->
             key to when (value) {
@@ -107,6 +123,13 @@ class DeterministicPhoneCommandRouter @Inject constructor() {
     }
 
     companion object {
+        private val LEADING_FILLER = Regex(
+            "^(?:(?:hey|hi|ok|okay)[ ,]+jeeves[ ,]+|jeeves[ ,]+|(?:please|pls|plz|kindly|can you|could you|would you|will you)[ ,]+)",
+            RegexOption.IGNORE_CASE,
+        )
+        // Only after "please": "now", "thanks" and "for me" can end a song or a place name.
+        private val TRAILING_FILLER = Regex("[ ,]+(?:please|pls|plz)$", RegexOption.IGNORE_CASE)
+        private val NOT_A_TITLE = Regex("^play (?:(?:it|that|this|them|again)(?: again)?$|music again$)|^play .*\\bwhere (?:i|we) left off$")
         private val TIMER = Regex("(?:set|start)(?: a)? timer(?: for)? (\\d+) (seconds?|minutes?|hours?)", RegexOption.IGNORE_CASE)
         private val ALARM = Regex("(?:set|create)(?: an?)? alarm(?: for| at)? (\\d{1,2})(?::(\\d{2}))? ?(am|pm)?", RegexOption.IGNORE_CASE)
         private val FLASHLIGHT = Regex("turn (on|off) (?:the )?(?:flashlight|torch)", RegexOption.IGNORE_CASE)

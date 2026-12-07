@@ -38,6 +38,13 @@ interface LlmRouter {
      * this answers "what would run", not "what will run".
      */
     suspend fun activeTarget(context: RoutingContext = RoutingContext()): ActiveTarget?
+
+    /**
+     * Cheap check for whether [route] with [context] would pick an on-device provider
+     * (skips tool-caller availability, candidate ranking, and router logging).
+     */
+    suspend fun isOnDevicePrimary(context: RoutingContext = RoutingContext()): Boolean =
+        (route(emptyList(), context) as? RoutingDecision.Ready)?.provider?.isOnDevice == true
 }
 
 @Singleton
@@ -263,6 +270,35 @@ class HybridLlmRouter @Inject constructor(
                 isOnDevice = decision.provider.isOnDevice,
             )
         }
+
+    override suspend fun isOnDevicePrimary(context: RoutingContext): Boolean {
+        val s = settings.current()
+        val localAvailable = s.localLlmEnabled && !context.cloudOnly && available(local)
+        if (!localAvailable) return false
+        if (context.requiredAlias == "quick") return true
+        return !hasAnyCloudCandidate(s)
+    }
+
+    private suspend fun hasAnyCloudCandidate(s: UserSettings): Boolean {
+        if (!s.cloudEnabled) return false
+        val primaryRepresentedInRegistry = s.cloudProviderProfiles.any {
+            it.enabled && it.hasCredentials &&
+                it.baseUrl.trimEnd('/') == s.cloudBaseUrl.trimEnd('/') &&
+                it.model == s.cloudModel
+        }
+        if (!primaryRepresentedInRegistry && available(cloud)) return true
+        val specialistBaseUrl = s.auxBaseUrl.ifBlank { s.cloudBaseUrl }
+        val specialistApiKey = s.auxApiKey.ifBlank { s.cloudApiKey }
+        val specialistRepresentedInRegistry = s.cloudProviderProfiles.any {
+            it.enabled && it.apiKey == specialistApiKey &&
+                it.baseUrl.trimEnd('/') == specialistBaseUrl.trimEnd('/') &&
+                it.model == s.auxModel
+        }
+        if (!specialistRepresentedInRegistry && available(specialised)) return true
+        return s.cloudProviderProfiles.any { profile ->
+            profile.enabled && profile.hasCredentials && available(profileProviderFactory.create(profile))
+        }
+    }
 
     private suspend fun available(provider: LlmProvider): Boolean =
         runCatchingCancellable { provider.isAvailable() }

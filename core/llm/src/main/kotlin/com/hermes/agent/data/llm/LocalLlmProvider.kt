@@ -1,8 +1,11 @@
 package com.hermes.agent.data.llm
+import timber.log.Timber
 import com.hermes.agent.domain.llm.*
 import com.hermes.agent.domain.settings.*
 
+import com.hermes.agent.data.agent.ToolCallPrompt
 import com.hermes.agent.domain.tool.ToolDescriptor
+import com.hermes.agent.domain.tool.ToolParameterType
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -15,6 +18,10 @@ internal data class LocalPrompt(
 
 /** How many tool descriptors the on-device model is shown at once. */
 private const val MAX_LOCAL_TOOLS = 8
+
+/** Arguments and allowed values shown per tool, so one large tool cannot crowd out the rest. */
+private const val MAX_LOCAL_ARGS = 10
+private const val MAX_LOCAL_ENUM_VALUES = 12
 
 /** The newest user message or tool result is the turn being answered; see [buildLocalPrompt]. */
 internal fun isLiveTurn(m: LlmMessage): Boolean = m.role == "user" || m.role == "tool"
@@ -277,6 +284,7 @@ fun stripLeadingRoleLabel(text: String): String {
 class LocalLlmProvider @Inject constructor(
     private val localLlmManager: LocalLlmManager,
     private val json: Json,
+    private val toolIndex: ToolEmbeddingIndex? = null,
 ) : LlmProvider {
     override val name: String = "On-device model"
     override val isOnDevice: Boolean = true
@@ -312,6 +320,15 @@ class LocalLlmProvider @Inject constructor(
             emit(LlmStreamChunk.Error("The local model needs a user or tool message."))
             return@flow
         }
+        // Debuggable builds only: the exact prompt the on-device model gets, for matching training data to it.
+        // FileLogTree keeps the whole text (logcat cuts a line at ~4 KB); it carries what the user typed, so
+        // release builds never write it.
+        if (runCatching { localLlmManager.isDebuggable }.getOrDefault(false)) {
+            timber.log.Timber.tag("LocalPrompt").d(
+                "system (%d chars):\n%s\n---- user turn:\n%s\n---- end",
+                prompt.system.length, prompt.system, prompt.conversation,
+            )
+        }
         val received = StringBuilder()
         var emitted = 0
         try {
@@ -340,16 +357,42 @@ class LocalLlmProvider @Inject constructor(
         emit(LlmStreamChunk.Done)
     }
 
+    /**
+     * True for a general question no tool has anything to do with. Deliberately narrow: only a
+     * fresh question, matched by no tool's words, that meaning ranking exists for and is not sure
+     * about, and that is not about the user or about anything current.
+     */
+    private suspend fun needsNoTools(messages: List<LlmMessage>, tools: List<ToolDescriptor>): Boolean {
+        val last = messages.lastOrNull()?.takeIf { it.role == "user" } ?: return false
+        val turn = withoutReplyInstructions(last.content)
+        if (tools.isEmpty() || !isGeneralQuestion(turn)) return false
+        val byWords = tools.firstOrNull { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE }
+        val best = toolIndex?.rank(turn, tools)?.firstOrNull()
+        val none = byWords == null && best != null && best.second < SEMANTIC_ACCEPT_SCORE
+        Timber.tag("LocalTools").d(
+            "general question: offering %s (words: %s, meaning: %s %.2f)",
+            if (none) "no tools" else "the tools", byWords?.name, best?.first?.name, best?.second ?: -1.0,
+        )
+        return none
+    }
+
     override suspend fun completeWithTools(
         messages: List<LlmMessage>,
         tools: List<ToolDescriptor>,
     ): LlmToolResponse {
-        val augmentedMessages = if (tools.isEmpty()) messages else messages.withLocalToolInstructions(tools)
+        // The phone reads the tool list at about 90 tokens a second: 11 s before "New Delhi".
+        val offered = if (needsNoTools(messages, tools)) emptyList() else tools
+        val augmentedMessages = when {
+            offered.isNotEmpty() -> messages.withLocalToolInstructions(offered)
+            else -> messages.map {
+                if (it.role == "system") it.copy(content = it.content.replace(ToolCallPrompt.INSTRUCTION, "").trim()) else it
+            }
+        }
         val response = complete(augmentedMessages)
         // The advertised names gate the loose-format recovery: a small model
         // that writes its call as a heading and a bare object still lands.
         val split = ReasoningSplitter.split(response.content)
-        val (content, toolCalls) = extractTextToolCalls(split.answer, json, tools.map { it.name }.toSet())
+        val (content, toolCalls) = extractTextToolCalls(split.answer, json, offered.map { it.name }.toSet())
         return LlmToolResponse(
             content = content,
             toolCalls = toolCalls,
@@ -363,45 +406,105 @@ class LocalLlmProvider @Inject constructor(
     override suspend fun isAvailable(): Boolean = localLlmManager.isModelDownloaded()
 }
 
-private fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescriptor>): List<LlmMessage> {
+/**
+ * Every argument of [tool], with "required" and the allowed values, plus which arguments each action
+ * needs. Only the required names were listed before, and on the S24U both Llama 3.2 1B and WePocketModel
+ * 2B then wrote `alarm{action:"set", time:"6:30"}` for "set an alarm for 6:30 am": an action the tool
+ * does not have and an argument it does not take (it wants action=set_alarm, hour, minute).
+ */
+internal fun localArgumentNote(tool: ToolDescriptor): String {
+    if (tool.parameters.isEmpty()) return ""
+    val args = tool.parameters.take(MAX_LOCAL_ARGS).joinToString(", ") { p ->
+        val notes = buildList {
+            if (p.required) add("required")
+            p.enumValues?.takeIf { p.type == ToolParameterType.STRING && it.isNotEmpty() }?.let { values ->
+                add("one of " + values.take(MAX_LOCAL_ENUM_VALUES).joinToString("|"))
+            }
+        }
+        if (notes.isEmpty()) p.name else "${p.name} (${notes.joinToString("; ")})"
+    }
+    val perAction = tool.requiredByAction
+        .filterKeys { it != "*" }
+        .entries.joinToString("; ") { (action, needs) -> "action=$action needs ${needs.joinToString(", ") { it.replace("|", " or ") }}" }
+    return buildString {
+        append(" Arguments: ").append(args).append('.')
+        if (perAction.isNotEmpty()) append(' ').append(perAction).append('.')
+    }
+}
+
+/** The whole first system block the local model may get; [buildLocalPrompt] cuts anything longer from the end. */
+internal const val LOCAL_SYSTEM_MAX_CHARS = 3_000
+
+/** Room the tool list may take inside [LOCAL_SYSTEM_MAX_CHARS]; the persona gets the rest. */
+internal const val LOCAL_TOOL_BLOCK_MAX_CHARS = 2_000
+
+private const val LOCAL_TOOL_CALL_HOWTO =
+    "To call a tool, reply with exactly " +
+        "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>. " +
+        "Put every argument the tool lists as required inside `arguments`. " +
+        "For example: " +
+        "<tool_call>{\"name\":\"todo\",\"arguments\":" +
+        "{\"action\":\"create\",\"title\":\"Buy milk\"}}</tool_call>. " +
+        "Write nothing else on that turn — no heading, no explanation. " +
+        "Otherwise answer normally. Never invent a tool name."
+
+/**
+ * The local model's system block: the agent's persona, then the tools it may call.
+ *
+ * The tool list used to be appended after the whole cloud system prompt, which already carries the cloud
+ * model's own tool-calling section ([ToolCallPrompt.INSTRUCTION], ~1.1 KB). [buildLocalPrompt] then cut the
+ * block to 3,000 characters from the end, so the list lost all but its first few tools and the closing
+ * "how to call a tool" line: the local model was told to call tools it could not see. Now the cloud section
+ * is dropped here (this list says the same for the local model), the list gets up to
+ * [LOCAL_TOOL_BLOCK_MAX_CHARS] filled tool by tool, and only the persona is shortened to make it all fit.
+ */
+internal fun List<LlmMessage>.withLocalToolInstructions(tools: List<ToolDescriptor>): List<LlmMessage> {
     // A 1B model cannot juggle a large tool catalogue, and every extra line is
     // prefill the device pays for on a path that already risks a watchdog kill.
     // Cap the count and trim each description.
-    val listed = tools.take(MAX_LOCAL_TOOLS)
+    val lines = tools.take(MAX_LOCAL_TOOLS).map { tool ->
+        "- ${tool.name}: ${tool.description.substringBefore('\n').take(100)}${localArgumentNote(tool)}"
+    }
+    val header = "You may use only the tools listed below."
+    val fixed = header.length + LOCAL_TOOL_CALL_HOWTO.length + 120
+    val listed = mutableListOf<String>()
+    for (line in lines) {
+        if (listed.isNotEmpty() && fixed + listed.sumOf { it.length + 1 } + line.length > LOCAL_TOOL_BLOCK_MAX_CHARS) break
+        listed += if (listed.isEmpty()) line.take(LOCAL_TOOL_BLOCK_MAX_CHARS - fixed) else line
+    }
     val instruction = buildString {
-        appendLine("You may use only the tools listed below.")
-        listed.forEach { tool ->
-            append("- ").append(tool.name).append(": ")
-            append(tool.description.substringBefore('\n').take(100))
-            val required = tool.parameters.filter { it.required }
-            if (required.isNotEmpty()) {
-                append(" Required arguments: ")
-                required.joinTo(this) { it.name }
-            }
-            appendLine()
-        }
+        appendLine(header)
+        listed.forEach { appendLine(it) }
         if (tools.size > listed.size) {
             appendLine("(${tools.size - listed.size} more tools are available but not listed here.)")
         }
-        append(
-            "To call a tool, reply with exactly " +
-                "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>. " +
-                "Put every argument the tool lists as required inside `arguments`. " +
-                "For example: " +
-                "<tool_call>{\"name\":\"todo\",\"arguments\":" +
-                "{\"action\":\"create\",\"title\":\"Buy milk\"}}</tool_call>. " +
-                "Write nothing else on that turn — no heading, no explanation. " +
-                "Otherwise answer normally. Never invent a tool name.",
-        )
+        append(LOCAL_TOOL_CALL_HOWTO)
     }
     val systemIndex = indexOfFirst { it.role == "system" }
-    return if (systemIndex >= 0) {
-        toMutableList().apply {
-            this[systemIndex] = this[systemIndex].copy(
-                content = this[systemIndex].content + "\n\n" + instruction,
-            )
-        }
-    } else {
-        listOf(LlmMessage(role = "system", content = instruction)) + this
+    if (systemIndex < 0) return listOf(LlmMessage(role = "system", content = instruction)) + this
+    val persona = this[systemIndex].content.replace(ToolCallPrompt.INSTRUCTION, "").trim()
+    val room = LOCAL_SYSTEM_MAX_CHARS - instruction.length - 4
+    val fitted = when {
+        persona.length <= room -> persona
+        room > 0 -> persona.take(room).trimEnd() + "\n…"
+        else -> ""
     }
+    return toMutableList().apply {
+        this[systemIndex] = this[systemIndex].copy(content = (if (fitted.isBlank()) "" else fitted + "\n\n") + instruction)
+    }
+}
+
+private val QUESTION_START = Regex(
+    "^(what|who|why|how|which|where|when|can you explain|explain|define|tell me about)\\b",
+)
+
+/** Words that make a question about the user or the present, which a tool may be needed for. */
+private val PERSONAL_OR_CURRENT = Regex(
+    "\\b(i|my|me|mine|our|we|today|tonight|tomorrow|yesterday|now|current|currently|latest|recent|news|score|price|weather|time|date)\\b",
+)
+
+fun isGeneralQuestion(turn: String): Boolean {
+    val t = turn.trim().lowercase()
+    if (!QUESTION_START.containsMatchIn(t)) return false
+    return !PERSONAL_OR_CURRENT.containsMatchIn(t.removePrefix("tell me about"))
 }

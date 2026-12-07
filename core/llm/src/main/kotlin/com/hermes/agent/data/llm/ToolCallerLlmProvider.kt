@@ -124,7 +124,11 @@ class ToolCallerLlmProvider @Inject constructor(
         // before the repeat guard stopped the turn. A chat model writes the reply instead.
         if (messages.lastOrNull()?.role == "tool") throw ToolCallerAbstained("a tool already ran this turn")
 
-        val turn = messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val turn = withoutReplyInstructions(messages.lastOrNull { it.role == "user" }?.content.orEmpty())
+        // "done", "ok", "thanks": an acknowledgement asks for no action. Said on the watch, "done" was sent
+        // to the todo tool as action=done (rejected, then the cloud model answered anyway), an extra round
+        // for nothing. Hand these straight on.
+        if (isAcknowledgement(turn)) throw ToolCallerAbstained("an acknowledgement, not a request")
         val scored = scoreToolsForTurn(tools, turn)
         // Nothing in the request names any tool: the small model would only guess, and on
         // the tablet it guessed wrong or asked a question. Hand the turn on without running it.
@@ -235,6 +239,10 @@ class ToolCallerLlmProvider @Inject constructor(
         ungroundedTimeArgument(calls, turn)?.let { reason ->
             abstain(ToolCallConfidence(0.0, reason), listed.size, elapsedMs)
         }
+        // Likewise a search built from words the user never said ("skip this song" -> play_search "song by artist").
+        ungroundedSearchArgument(calls, turn)?.let { reason ->
+            abstain(ToolCallConfidence(0.0, reason), listed.size, elapsedMs)
+        }
 
         // Step 1 is a measurement exercise: these two lines are what says whether
         // a second resident model earns its place, and whether the tool cap can rise.
@@ -314,7 +322,7 @@ internal fun buildToolCallerPrompt(
     val liveIndex = nonSystem.indexOfLast(::isLiveTurn)
     // History and the live turn are untrusted (a tool result can be a web page);
     // only the declarations below may carry real control tokens.
-    val liveTurn = neutralizeControlTokens(nonSystem.getOrNull(liveIndex)?.content?.trim().orEmpty())
+    val liveTurn = neutralizeControlTokens(withoutReplyInstructions(nonSystem.getOrNull(liveIndex)?.content?.trim().orEmpty()))
 
     // A short tail of history, because device control leans on it constantly:
     // "turn it off", "do that again", "the other one" mean nothing alone.
@@ -399,7 +407,18 @@ internal fun toolCoverage(tool: ToolDescriptor, turn: String): Double {
 /** Below this share of the request's words, the lead tool is a coincidence, not the request. */
 internal const val MIN_TOOL_COVERAGE = 0.34
 
-private fun requestWords(turn: String): Set<String> = words(turn).filter { it !in RANKING_STOPWORDS }.toSet()
+private fun requestWords(turn: String): Set<String> =
+    words(turn).filter { it !in RANKING_STOPWORDS }.map { REQUEST_SYNONYMS[it] ?: it }.toSet()
+
+/**
+ * Everyday words mapped onto the word the tools use. "torch" is in no description, so "torch on please"
+ * matched nothing and the turn went to the cloud, and "turn off the torch" was led by home_assistant
+ * on "off" alone (S24U, 2026-11-30). Only words that clearly mean one tool's term belong here.
+ */
+private val REQUEST_SYNONYMS = mapOf(
+    "torch" to "flashlight",
+    "brighter" to "brightness", "dimmer" to "brightness", "dim" to "brightness",
+)
 
 /** Whole words, plural-folded ("tracks" -> "track"); substring matching let "install" hit "installed". */
 private fun words(text: String): List<String> =
@@ -427,6 +446,41 @@ private val RANKING_STOPWORDS = setOf(
 )
 
 /** A request that only makes sense with what came before it. */
+/**
+ * The user's words without a leading `[...]` line of reply instructions. The watch sends
+ * "[From the watch: reply in 1 to 3 short sentences, in the user's language, ...]\ntorch off now": the
+ * instructions are for whoever writes the reply, not for choosing a tool. Left in, their words picked
+ * the tool ("language" matched transcribe_audio, which then abstained) and the model saw a prompt it
+ * was never trained on. Only a whole first line in brackets followed by more text is dropped.
+ */
+internal fun withoutReplyInstructions(text: String): String =
+    LEADING_INSTRUCTIONS.find(text)?.let { text.substring(it.range.last + 1).trim().ifEmpty { null } } ?: text
+
+private val LEADING_INSTRUCTIONS = Regex(
+    // A bracket line of its own (the watch), or an app-written tag on the same line: "[VOICE CONTEXT:
+    // { interrupted_at: ..., mode: "talk" }] turn off torch now". The tag starts with capitalised words
+    // and a colon, so a user's own "[note] ..." is left alone.
+    """^\s*(?:\[[^\]\n]*]\s*\n|\[[A-Z][A-Za-z ]*:[^\]\n]*]\s+)""",
+)
+
+/**
+ * A message that only acknowledges or closes ("done", "ok thanks", "got it", "cool"). Short on purpose:
+ * at most seven words, every one from the list, so "done with the report, remind me at 5" still counts as
+ * a request.
+ */
+internal fun isAcknowledgement(turn: String): Boolean {
+    val words = turn.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }
+    return words.isNotEmpty() && words.size <= 7 && words.all { it in ACK_WORDS }
+}
+
+private val ACK_WORDS = setOf(
+    "done", "ok", "okay", "k", "kk", "thanks", "thank", "you", "thx", "ty", "cool", "great", "nice", "good",
+    "perfect", "awesome", "got", "it", "fine", "alright", "right", "sure", "yep", "yup", "yes", "yeah", "no",
+    "nope", "nah", "noted", "understood", "sounds", "that's", "thats", "all", "bye", "cheers", "super", "wow",
+    "hmm", "hm", "lol", "haha", "much", "so", "very",
+    "that", "was", "is", "helpful", "useful", "really", "appreciate", "appreciated", "lot", "a", "for", "the", "help",
+)
+
 private val REFERS_BACK = Regex("""\b(it|that|this|them|those|again|same|other|one)\b""", RegexOption.IGNORE_CASE)
 
 /** Embedder that is never Gemma-backed, so [ToolEmbeddingIndex] stays inert. */
