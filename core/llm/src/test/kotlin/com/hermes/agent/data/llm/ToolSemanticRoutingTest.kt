@@ -101,6 +101,25 @@ class ToolSemanticRoutingTest {
         "<start_function_call>call:device_control{action:<escape>flashlight<escape>}<end_function_call>"
 
     @Test
+    fun `a tool named in the request beats a confident meaning pick`() = runTest {
+        val status = ToolDescriptor("swarm_status", "Look at the swarm.", emptyList())
+        val control = ToolDescriptor("swarm_control", "Act on the swarm.", emptyList())
+        val index = mockk<ToolEmbeddingIndex>()
+        coEvery { index.rank(any(), any()) } returns listOf(control to 0.80, status to 0.60)
+        val call = "<start_function_call>call:swarm_status{}<end_function_call>"
+
+        val response = ToolCallerLlmProvider(managerReplying(call), index).completeWithTools(
+            listOf(LlmMessage("user", "Call the swarm_status tool.")),
+            listOf(control, status),
+        )
+
+        assertEquals("swarm_status", response.toolCalls.single().name)
+        assertEquals(status, toolNamedIn(listOf(control, status), "what's the Swarm status?"))
+        assertNull(toolNamedIn(listOf(control, status), "swarm_status or swarm_control?"))
+        assertNull(toolNamedIn(listOf(torch, weather), "get the weather"))
+    }
+
+    @Test
     fun `a paraphrase with no shared words reaches the model when meaning is confident`() = runTest {
         val index = mockk<ToolEmbeddingIndex>()
         coEvery { index.rank(any(), any()) } returns listOf(torch to 0.78, weather to 0.60)

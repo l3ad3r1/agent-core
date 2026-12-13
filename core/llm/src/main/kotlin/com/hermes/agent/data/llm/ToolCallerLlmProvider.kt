@@ -155,7 +155,13 @@ class ToolCallerLlmProvider @Inject constructor(
         val lead: ToolDescriptor
         val listed: List<ToolDescriptor>
         val allowedCalls: Set<String>
-        if (confident != null) {
+        val named = toolNamedIn(tools, turn)
+        if (named != null) {
+            lead = named
+            listed = toolsWithinBudget(listOf(lead), MAX_TOOL_CALLER_DECLARATION_CHARS)
+            allowedCalls = setOf(lead.name)
+            Timber.tag(LOG_TAG).i("the request names %s", lead.name)
+        } else if (confident != null) {
             lead = confident.first
             listed = toolsWithinBudget(listOf(lead), MAX_TOOL_CALLER_DECLARATION_CHARS)
             allowedCalls = setOf(lead.name)
@@ -294,6 +300,18 @@ class ToolCallerLlmProvider @Inject constructor(
         const val RAW_REPLY_LOG_CHARS = 600
     }
 }
+
+/**
+ * The one tool the request calls by name ("swarm_status", "swarm status"), or null when it names none
+ * or several. Meaning must not overrule that: asked to "call the swarm_status tool" it chose
+ * swarm_control, and the turn ended in a request to start a run (S24U, 2026-12-13). Only two-part
+ * names count; a one-word name ("alarm", "shell") is an ordinary word.
+ */
+internal fun toolNamedIn(tools: List<ToolDescriptor>, turn: String): ToolDescriptor? =
+    tools.filter { tool ->
+        '_' in tool.name &&
+            Regex("\\b${tool.name.replace("_", "[ _]")}\\b", RegexOption.IGNORE_CASE).containsMatchIn(turn)
+    }.singleOrNull()
 
 /**
  * The tool caller's prompt: the model's own declaration block, then the turn.
