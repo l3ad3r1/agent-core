@@ -106,7 +106,7 @@ class NotificationGateway @Inject constructor(
         }
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(com.hermes.agent.core.tools.R.drawable.ic_stat_agent)
             .setContentTitle(safeTitle)
             .setContentText(safeMessage)
             .setStyle(NotificationCompat.BigTextStyle().bigText(safeMessage))

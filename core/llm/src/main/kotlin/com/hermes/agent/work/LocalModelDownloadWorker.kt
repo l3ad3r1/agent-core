@@ -308,7 +308,7 @@ class LocalModelDownloadWorker @AssistedInject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(com.hermes.agent.core.llm.R.drawable.ic_stat_agent)
             .setContentTitle("Downloading $modelName")
             .setContentText("$percent% complete")
             .setProgress(100, percent, percent == 0)

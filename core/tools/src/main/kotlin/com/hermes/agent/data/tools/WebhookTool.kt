@@ -193,7 +193,7 @@ class WebhookTool @Inject constructor(
         ).addRemoteInput(remoteInput).build()
 
         val notification = androidx.core.app.NotificationCompat.Builder(context, productIdentity.notificationChannelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(com.hermes.agent.core.tools.R.drawable.ic_stat_agent)
             .setContentTitle(productIdentity.displayName)
             .setContentText(message)
             .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(message))
