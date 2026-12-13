@@ -194,45 +194,31 @@ class ToolConfirmationService @Inject constructor(
         private val ENTITY_SWITCH_SERVICES = setOf("turn_on", "turn_off", "toggle")
 
         /**
-         * Calls that keep asking even with HA auto-approve on. Of the generic
-         * `homeassistant.*` services only turn_on/off/toggle may pass, and only as safe as
-         * the one entity they name: with none, or with extra targets in `data`, ask.
-         * Everything else there (restart, stop, ...) acts on the whole house and always asks.
-         */
-        fun isHighRiskHomeAssistantCall(call: ToolCall, domain: String? = homeAssistantDomainOf(call)): Boolean {
-            if (domain != null && domain in HIGH_RISK_HA_DOMAINS) return true
-            if (domain != "homeassistant") return false
-            // Normalised the same way HomeAssistantTool does before it calls the service.
-            val service = (call.arguments["service"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
-            if (service !in ENTITY_SWITCH_SERVICES) return true
-            if (!(call.arguments["data"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return true
-            val entityDomain = (call.arguments["entity_id"] as? JsonPrimitive)?.contentOrNull
-                ?.substringBefore('.', "")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-                ?: return true
-            // The generic switches expand a group to its members, which may include any of these.
-            return entityDomain in HIGH_RISK_HA_DOMAINS || entityDomain == "group"
-        }
-
-        /**
          * Calls that keep asking even with HA auto-approve on.
          *
          * A call aimed at a whole place (`area` - an area, floor or label - with no
          * entity_id) fans out to devices nobody named: "switch off the infrastructure
          * switches" reaches the router and the Pi, which the dashboard's own
-         * ask-before-off rule never sees. The generic `homeassistant.turn_on/off/toggle`
-         * reaches every domain its target holds, so it is only as safe as that entity.
+         * ask-before-off rule never sees. Of the generic `homeassistant.*` services only
+         * turn_on/off/toggle may pass, and only as safe as the one entity they name: with
+         * none, or with extra targets in `data`, ask. Everything else there (restart,
+         * stop, ...) acts on the whole house and always asks.
          */
         fun isHighRiskHomeAssistantCall(call: ToolCall, domain: String? = homeAssistantDomainOf(call)): Boolean {
             if (domain != null && domain in HIGH_RISK_HA_DOMAINS) return true
-            val names = { key: String ->
+            val argument = { key: String ->
                 (call.arguments[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             }
-            if (names("area") != null && names("entity_id") == null) return true
+            if (argument("area") != null && argument("entity_id") == null) return true
             if (domain != "homeassistant") return false
-            val entityDomain = (call.arguments["entity_id"] as? JsonPrimitive)?.contentOrNull
-                ?.substringBefore('.', "")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            // Normalised the same way HomeAssistantTool does before it calls the service.
+            if (argument("service")?.lowercase() !in ENTITY_SWITCH_SERVICES) return true
+            if (!(call.arguments["data"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return true
+            val entityDomain = argument("entity_id")?.substringBefore('.', "")?.trim()?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
                 ?: return true
-            return entityDomain in HIGH_RISK_HA_DOMAINS
+            // The generic switches expand a group to its members, which may include any of these.
+            return entityDomain in HIGH_RISK_HA_DOMAINS || entityDomain == "group"
         }
 
         /** True for a home_assistant call whose action changes state. */
