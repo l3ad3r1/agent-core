@@ -258,6 +258,29 @@ private fun heldBackLength(text: CharSequence): Int {
     return longest
 }
 
+private const val THOUGHT_OPEN = "<|channel>"
+private const val THOUGHT_CLOSE = "<channel|>"
+
+/**
+ * Where the answer starts in a reply that may open with Gemma 4's reasoning block
+ * (`<|channel>thought ... <channel|>answer`): 0 when there is no block, -1 while it is still
+ * unfinished, or might be starting. Left in, the model's private notes show up as its reply.
+ */
+internal fun answerStart(reply: CharSequence): Int {
+    var start = 0
+    while (true) {
+        var open = start
+        while (open < reply.length && reply[open].isWhitespace()) open++
+        val tail = reply.substring(open)
+        if (!tail.startsWith(THOUGHT_OPEN)) {
+            return if (tail.isNotEmpty() && THOUGHT_OPEN.startsWith(tail)) -1 else start
+        }
+        val close = reply.indexOf(THOUGHT_CLOSE, open)
+        if (close < 0) return -1
+        start = close + THOUGHT_CLOSE.length
+    }
+}
+
 /** Signals that the reply reached prompt scaffolding and generation can stop. */
 private class ScaffoldingReached : Exception(null, null, false, false)
 
@@ -334,8 +357,13 @@ class LocalLlmProvider @Inject constructor(
         try {
             localLlmManager.generateResponse(prompt.system, prompt.conversation).collect { token ->
                 received.append(token)
-                val cut = leakedScaffoldingIndex(received)
-                if (cut >= 0) {
+                val start = answerStart(received)
+                if (start < 0) return@collect
+                if (start > emitted) emitted = start
+                // Only the answer is searched: reasoning may well quote the instructions.
+                val found = leakedScaffoldingIndex(received.substring(start))
+                if (found >= 0) {
+                    val cut = start + found
                     if (cut > emitted) emit(LlmStreamChunk.Delta(received.substring(emitted, cut)))
                     emitted = received.length
                     // Stops the model rather than only hiding its output: the
@@ -349,8 +377,10 @@ class LocalLlmProvider @Inject constructor(
                     emitted = safe
                 }
             }
-            // Nothing held back turned out to be a marker.
-            if (received.length > emitted) emit(LlmStreamChunk.Delta(received.substring(emitted)))
+            // Nothing held back turned out to be a marker. A reply that ended inside its reasoning
+            // has no answer to flush.
+            val inThought = received.trimStart().startsWith(THOUGHT_OPEN) && answerStart(received) < 0
+            if (!inThought && received.length > emitted) emit(LlmStreamChunk.Delta(received.substring(emitted)))
         } catch (_: ScaffoldingReached) {
             // Expected end of a contaminated reply, not a failure.
         }

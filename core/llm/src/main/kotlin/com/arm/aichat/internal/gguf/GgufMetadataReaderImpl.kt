@@ -21,7 +21,7 @@ internal class GgufMetadataReaderImpl(
     companion object {
         private const val ARCH_LLAMA = "llama"
         private const val MAX_SAFE_STRING_LENGTH = 16 * 1024 * 1024 // 16 MB
-        private const val MAX_SAFE_ARRAY_COUNT = 500_000
+        private const val MAX_SAFE_ARRAY_COUNT = 1_000_000 // Gemma 4 has a 514,906-entry array
     }
 
     /** Enum corresponding to GGUF metadata value types (for convenience and array element typing). */

@@ -8,7 +8,7 @@ private val CONTROL_TOKEN = Regex(
     "<(?:/?(?:start_of_turn|end_of_turn|start_function_call|end_function_call|" +
         "start_function_declaration|end_function_declaration|start_function_response|" +
         "end_function_response|escape|bos|eos|pad|unk|mask|start_of_image|end_of_image)" +
-        "|\\|[A-Za-z0-9_]{1,40}\\|)>",
+        "|\\|[A-Za-z0-9_]{1,40}\\||\\|channel|channel\\|)>",
 )
 
 /**

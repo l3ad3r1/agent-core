@@ -116,6 +116,19 @@ object ModelCatalog {
             revision = "816dc79b35f92827e0d2d87aacea3567e49661a8",
             sha256 = "64913247e927414ecf47fd3e9ea8e3f0c9acae293f583dfa7e24b8872e20fa4c",
         ),
+        // Google's Gemma 4 E2B (about 2B effective parameters, Apache-2.0, not gated), unsloth's GGUF. general.architecture is
+        // "gemma4", which the vendored llama.cpp (LLM_ARCH_GEMMA4) already supports. Size and SHA-256 were checked against the
+        // file in E:\AI Models and against the repo's LFS metadata on 2026-12-10. Not yet run on a device: check the chat
+        // template and speed on the S24U before making it a default.
+        DownloadableModel(
+            id = "gemma-4-e2b-q4km",
+            displayName = "Gemma 4 E2B Instruct (Q4_K_M)",
+            fileName = "gemma-4-E2B-it-Q4_K_M.gguf",
+            url = "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf",
+            sizeBytes = 3_106_738_272L,
+            revision = "0314792d7f1f7e229411f620751375812bb9faf2",
+            sha256 = "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+        ),
     )
 
     /** The model selected when the user has never picked one. */

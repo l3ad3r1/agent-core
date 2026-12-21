@@ -34,6 +34,13 @@ class DataEgressTest {
     }
 
     @Test
+    fun `reading mail, the calendar, memory and the home marks private data`() {
+        listOf("read_recent_mail", "agenda", "morning_brief", "home_status", "life_memory").forEach {
+            assertTrue(it, DataEgress.readsPrivate(it, emptyMap()))
+        }
+    }
+
+    @Test
     fun `a bridged call is judged as the tool it runs`() {
         val wrapped = ToolCall(
             "1", "tool_call",

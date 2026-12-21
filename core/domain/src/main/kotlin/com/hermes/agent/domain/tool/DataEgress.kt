@@ -24,9 +24,9 @@ import kotlin.coroutines.CoroutineContext
  */
 object DataEgress {
     val PRIVATE_READS = setOf(
-        "app_analyze_screen", "bookmarks", "calendar", "contact_lookup", "contacts_get",
+        "agenda", "app_analyze_screen", "bookmarks", "calendar", "contact_lookup", "contacts_get",
         "contacts_search", "desktop_bots", "file_list", "file_read", "kanban",
-        "memory", "mood", "notes", "presence", "read_file", "read_notifications",
+        "life_memory", "memory", "mood", "morning_brief", "home_status", "notes", "presence", "read_file", "read_notifications", "read_recent_mail",
         "search_conversations", "search_files", "search_notes", "session_search", "shell",
         "standing_orders", "termux", "todo", "transcribe_audio", "vision_analyze",
     )
