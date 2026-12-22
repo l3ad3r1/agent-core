@@ -41,6 +41,15 @@ class DataEgressTest {
     }
 
     @Test
+    fun `saving a life memory proposal is not a read and a swarm task post sends out`() {
+        assertTrue(DataEgress.readsPrivate("life_memory", action("recall")))
+        assertFalse(DataEgress.readsPrivate("life_memory", action("propose")))
+        assertTrue(DataEgress.sendsOut("swarm_control", action("post_task")))
+        assertFalse(DataEgress.sendsOut("swarm_control", action("stop_run")))
+        assertFalse(DataEgress.sendsOut("swarm_status", emptyMap()))
+    }
+
+    @Test
     fun `a bridged call is judged as the tool it runs`() {
         val wrapped = ToolCall(
             "1", "tool_call",

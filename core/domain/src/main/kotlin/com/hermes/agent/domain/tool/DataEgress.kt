@@ -45,10 +45,12 @@ object DataEgress {
     fun readsPrivate(toolName: String, arguments: Map<String, JsonElement>): Boolean =
         toolName in PRIVATE_READS && arguments.text("action") !in WRITE_ACTIONS
 
-    private val WRITE_ACTIONS = setOf("add", "create", "delete")
+    private val WRITE_ACTIONS = setOf("add", "create", "delete", "propose")
 
     fun sendsOut(toolName: String, arguments: Map<String, JsonElement>): Boolean =
         toolName in SENDS_OUT ||
+            // A task posted to the swarm is handed to other machines and their cloud models.
+            (toolName == "swarm_control" && arguments.text("action") == "post_task") ||
             (toolName == "browser" && arguments.text("action") in setOf("open", "type")) ||
             URL_ARGUMENTS[toolName].orEmpty()
                 .any { arguments.text(it)?.trim()?.startsWith("http", ignoreCase = true) == true }
