@@ -407,7 +407,7 @@ class LocalLlmProvider @Inject constructor(
         val none = if (best != null) {
             byWords == null && best.second < SEMANTIC_ACCEPT_SCORE
         } else {
-            isShortQuestion(turn) && tools.none { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE && toolRelevance(it, turn) >= 2.0 }
+            dropsToolsUnranked(turn, tools)
         }
         Timber.tag("LocalTools").i(
             "general question: offering %s (words: %s, meaning: %s %.2f)",
@@ -542,6 +542,18 @@ private val QUESTION_START = Regex(
 private val PERSONAL_OR_CURRENT = Regex(
     "\\b(i|my|me|mine|our|we|today|tonight|tomorrow|yesterday|now|current|currently|latest|recent|news|score|price|weather|time|date)\\b",
 )
+
+/** Without meaning ranking: a short general question goes without tools unless a tool shares two of its words. */
+internal fun dropsToolsUnranked(turn: String, tools: List<ToolDescriptor>): Boolean =
+    isShortQuestion(turn) && tools.none {
+        namesATool(it, turn) || (toolCoverage(it, turn) >= MIN_TOOL_COVERAGE && toolRelevance(it, turn) >= 2.0)
+    }
+
+/** The question uses a word of the tool's own name ("alarms" for the alarm tool): not a coincidence. */
+private fun namesATool(tool: ToolDescriptor, turn: String): Boolean {
+    val parts = tool.name.lowercase().split('_', '-').filter { it.length >= 4 }
+    return Regex("[a-z]+").findAll(turn.lowercase()).any { w -> w.value.length >= 4 && parts.any { w.value.startsWith(it) || it.startsWith(w.value) } }
+}
 
 /** Short enough that dropping the tool list without meaning ranking is a safe bet. */
 fun isShortQuestion(turn: String): Boolean = turn.trim().split(Regex("\\s+")).size <= MAX_UNRANKED_QUESTION_WORDS
