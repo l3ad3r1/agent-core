@@ -398,7 +398,12 @@ class LocalLlmProvider @Inject constructor(
         if (tools.isEmpty() || !isGeneralQuestion(turn)) return false
         val byWords = tools.firstOrNull { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE }
         val best = toolIndex?.rank(turn, tools)?.firstOrNull()
-        val none = byWords == null && best != null && best.second < SEMANTIC_ACCEPT_SCORE
+        // Meaning ranking exists only once EmbeddingGemma is the embedder. Without it this used to mean
+        // "keep every tool", so a plain question paid for the whole tool list ("what is 17 times 3" took
+        // 29 s of prompt reading on the tablet). Unranked, a short question no tool's words match goes
+        // without tools too.
+        val unsure = if (best != null) best.second < SEMANTIC_ACCEPT_SCORE else isShortQuestion(turn)
+        val none = byWords == null && unsure
         Timber.tag("LocalTools").d(
             "general question: offering %s (words: %s, meaning: %s %.2f)",
             if (none) "no tools" else "the tools", byWords?.name, best?.first?.name, best?.second ?: -1.0,
@@ -532,6 +537,11 @@ private val QUESTION_START = Regex(
 private val PERSONAL_OR_CURRENT = Regex(
     "\\b(i|my|me|mine|our|we|today|tonight|tomorrow|yesterday|now|current|currently|latest|recent|news|score|price|weather|time|date)\\b",
 )
+
+/** Short enough that dropping the tool list without meaning ranking is a safe bet. */
+fun isShortQuestion(turn: String): Boolean = turn.trim().split(Regex("\\s+")).size <= MAX_UNRANKED_QUESTION_WORDS
+
+private const val MAX_UNRANKED_QUESTION_WORDS = 14
 
 fun isGeneralQuestion(turn: String): Boolean {
     val t = turn.trim().lowercase()
