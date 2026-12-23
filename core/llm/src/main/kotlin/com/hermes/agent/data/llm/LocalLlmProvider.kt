@@ -347,7 +347,7 @@ class LocalLlmProvider @Inject constructor(
         // FileLogTree keeps the whole text (logcat cuts a line at ~4 KB); it carries what the user typed, so
         // release builds never write it.
         if (runCatching { localLlmManager.isDebuggable }.getOrDefault(false)) {
-            timber.log.Timber.tag("LocalPrompt").d(
+            timber.log.Timber.tag("LocalPrompt").i(
                 "system (%d chars):\n%s\n---- user turn:\n%s\n---- end",
                 prompt.system.length, prompt.system, prompt.conversation,
             )
@@ -402,9 +402,14 @@ class LocalLlmProvider @Inject constructor(
         // "keep every tool", so a plain question paid for the whole tool list ("what is 17 times 3" took
         // 29 s of prompt reading on the tablet). Unranked, a short question no tool's words match goes
         // without tools too.
-        val unsure = if (best != null) best.second < SEMANTIC_ACCEPT_SCORE else isShortQuestion(turn)
-        val none = byWords == null && unsure
-        Timber.tag("LocalTools").d(
+        // One shared word is a coincidence ("times" in "17 times 3" matched the date and time tool), so
+        // unranked it takes two.
+        val none = if (best != null) {
+            byWords == null && best.second < SEMANTIC_ACCEPT_SCORE
+        } else {
+            isShortQuestion(turn) && tools.none { toolCoverage(it, turn) >= MIN_TOOL_COVERAGE && toolRelevance(it, turn) >= 2.0 }
+        }
+        Timber.tag("LocalTools").i(
             "general question: offering %s (words: %s, meaning: %s %.2f)",
             if (none) "no tools" else "the tools", byWords?.name, best?.first?.name, best?.second ?: -1.0,
         )
