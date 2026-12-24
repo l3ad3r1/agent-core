@@ -38,4 +38,21 @@ class ProviderFallbackNotesTest {
             notes.sentence("On-device model", answeredOnDevice = true),
         )
     }
+
+    @Test
+    fun `the note is stripped from what goes back to the model but the reply is kept whole`() {
+        val notes = ProviderFallbackNotes()
+        notes.record("NVIDIA NIM", "its key was rejected (HTTP 403)")
+        val sentence = notes.sentence("On-device model", answeredOnDevice = true)!!
+        val shown = ProviderFallbackNotes.attach("Paris is the capital.", sentence)
+        assertEquals("Paris is the capital.\n\n_${sentence}_", shown)
+        assertEquals("Paris is the capital.", ProviderFallbackNotes.strip(shown))
+    }
+
+    @Test
+    fun `strip leaves ordinary text and other italics alone`() {
+        val plain = "Use snake_case_names.\n\n_Note: remember to save_"
+        assertEquals(plain, ProviderFallbackNotes.strip(plain))
+        assertEquals("", ProviderFallbackNotes.strip(""))
+    }
 }

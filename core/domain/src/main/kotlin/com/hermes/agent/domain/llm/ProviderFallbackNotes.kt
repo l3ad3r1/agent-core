@@ -38,5 +38,16 @@ class ProviderFallbackNotes : AbstractCoroutineContextElement(Key) {
         return "Note: $tried. $who replied instead."
     }
 
-    companion object Key : CoroutineContext.Key<ProviderFallbackNotes>
+    companion object Key : CoroutineContext.Key<ProviderFallbackNotes> {
+        private val ATTACHED = Regex("""\n\n_Note: [^\n]* replied instead\._\s*$""")
+
+        /** The reply with the note from [sentence] on its own paragraph at the end, in italics. */
+        fun attach(reply: String, sentence: String): String = "$reply\n\n_${sentence}_"
+
+        /**
+         * [text] without a note added by [attach]. The note is for the person reading the chat; what
+         * goes back to the model as history, or to what learns from the turn, should not carry it.
+         */
+        fun strip(text: String): String = ATTACHED.replace(text, "")
+    }
 }
