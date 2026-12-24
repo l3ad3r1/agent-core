@@ -7,6 +7,8 @@ import com.hermes.agent.domain.model.Note
 import com.hermes.agent.domain.repository.BookmarkRepository
 import com.hermes.agent.domain.repository.MoodRepository
 import com.hermes.agent.domain.repository.NotesRepository
+import com.hermes.agent.domain.repository.TodoAlert
+import com.hermes.agent.domain.repository.TodoAlerts
 import com.hermes.agent.domain.repository.TodoRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -94,6 +96,28 @@ class ProductivityToolsTest {
         assertFalse(refused.success)
         assertTrue(refused.errorMessage, refused.errorMessage.orEmpty().contains("in the past"))
         coVerify(exactly = 0) { repository.create("Old", any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `todo says whether a notification will come`() = runTest {
+        val repository = mockk<TodoRepository>(relaxed = true)
+        val due = java.time.LocalDateTime.of(2026, 9, 28, 18, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        suspend fun create(alert: TodoAlert?, date: String? = "2026-09-28T18:00"): String {
+            val alerts = alert?.let { a -> object : TodoAlerts { override suspend fun arm(dueMs: Long) = a } }
+            val tool = TodoTool(repository, java.util.Optional.ofNullable(alerts)).apply { clock = { due - 3_600_000L } }
+            return tool.execute(
+                buildMap {
+                    put("action", JsonPrimitive("create"))
+                    put("title", JsonPrimitive("Call the plumber"))
+                    date?.let { put("due_date_ms", JsonPrimitive(it)) }
+                },
+            ).output
+        }
+
+        assertTrue(create(TodoAlert.At(due)).contains("A notification will appear Mon 28 Sep 2026, 18:00."))
+        assertTrue(create(TodoAlert.Blocked("notifications are off")).contains("${TodoAlert.NO_ALERT}: notifications are off."))
+        assertTrue(create(null).contains(TodoAlert.NO_ALERT))
+        assertFalse(create(null, date = null).contains("notification", ignoreCase = true))
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.hermes.agent.data.tools
 
 import com.hermes.agent.domain.model.TaskPriority
+import com.hermes.agent.domain.repository.TodoAlert
+import com.hermes.agent.domain.repository.TodoAlerts
 import com.hermes.agent.domain.repository.TodoRepository
 import com.hermes.agent.domain.tool.Tool
 import com.hermes.agent.domain.tool.ToolDescriptor
@@ -14,9 +16,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.util.Optional
 import javax.inject.Inject
 import javax.inject.Singleton
 import dagger.Binds
+import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -25,6 +29,7 @@ import dagger.multibindings.IntoSet
 @Singleton
 class TodoTool @Inject constructor(
     private val repository: TodoRepository,
+    private val alerts: Optional<TodoAlerts> = Optional.empty(),
 ) : Tool {
 
     override val descriptor = ToolDescriptor(
@@ -109,7 +114,16 @@ class TodoTool @Inject constructor(
         val tags = (arguments["tags"] as? JsonArray)?.mapNotNull { it.str()?.trim()?.takeIf(String::isNotEmpty) } ?: emptyList()
         val task = repository.create(title, body, priority, dueDateMs, reminder, tags)
         val dueStr = task.dueDateMs?.let { ", due ${ToolTime.words(it)}" }.orEmpty()
-        return ToolResult.ok("Created task #${task.id}: \"$title\" [${task.priority}]$dueStr", System.currentTimeMillis() - start)
+        return ToolResult.ok("Created task #${task.id}: \"$title\" [${task.priority}]$dueStr${alertLine(dueDateMs)}", System.currentTimeMillis() - start)
+    }
+
+    /** Whether a notification will come, so the reply can promise one only when it will. */
+    private suspend fun alertLine(dueMs: Long?): String {
+        if (dueMs == null) return ""
+        return when (val alert = alerts.orElse(null)?.arm(dueMs) ?: TodoAlert.Blocked("this app does not notify about to-dos")) {
+            is TodoAlert.At -> "\nA notification will appear ${ToolTime.words(alert.epochMs)}."
+            is TodoAlert.Blocked -> "\n${TodoAlert.NO_ALERT}: ${alert.reason}. Tell the user this; do not say a reminder is set."
+        }
     }
 
     private suspend fun handleList(arguments: Map<String, JsonElement>, start: Long): ToolResult {
@@ -195,7 +209,7 @@ class TodoTool @Inject constructor(
         val task = repository.get(id) ?: return ToolResult.error("Task #$id not found.", System.currentTimeMillis() - start)
         repository.reschedule(id, dueDateMs)
         val newDue = if (dueDateMs != null) "set to ${ToolTime.words(dueDateMs)}" else "cleared"
-        return ToolResult.ok("Task #${id} (\"${task.title}\") due date $newDue.", System.currentTimeMillis() - start)
+        return ToolResult.ok("Task #${id} (\"${task.title}\") due date $newDue.${alertLine(dueDateMs.takeUnless { task.done })}", System.currentTimeMillis() - start)
     }
 
     private suspend fun handleOverdue(arguments: Map<String, JsonElement>, start: Long): ToolResult {
@@ -223,4 +237,5 @@ private fun JsonElement.int(): Int? = (this as? JsonPrimitive)?.intOrNull
 @InstallIn(SingletonComponent::class)
 abstract class TodoToolModule {
     @Binds @IntoSet abstract fun bindTodoTool(tool: TodoTool): Tool
+    @BindsOptionalOf abstract fun todoAlerts(): TodoAlerts
 }
