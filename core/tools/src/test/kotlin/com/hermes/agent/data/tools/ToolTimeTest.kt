@@ -41,7 +41,18 @@ class ToolTimeTest {
     fun `absent is null and nonsense is invalid`() {
         assertNull(ToolTime.parse(null, ist))
         assertNull(ToolTime.parse(JsonPrimitive(""), ist))
-        assertTrue(ToolTime.parse(JsonPrimitive("next friday"), ist) is ToolTime.Parsed.Invalid)
+        assertTrue(ToolTime.parse(JsonPrimitive("when it suits"), ist) is ToolTime.Parsed.Invalid)
+        assertTrue(ToolTime.parse(JsonPrimitive("sometime"), ist) is ToolTime.Parsed.Invalid)
+    }
+
+    @Test
+    fun `what the user said is read when it is not a date-time`() {
+        val now = LocalDateTime.of(2026, 12, 24, 9, 30).atZone(ist).toInstant().toEpochMilli()
+        fun at(h: Int, mi: Int, d: Int = 24) = LocalDateTime.of(2026, 12, d, h, mi).atZone(ist).toInstant().toEpochMilli()
+        assertEquals(ToolTime.Parsed.Ok(at(21, 19)), ToolTime.parse(JsonPrimitive("today at 9:19pm"), ist, now))
+        assertEquals(ToolTime.Parsed.Ok(at(9, 0, 25)), ToolTime.parse(JsonPrimitive("tomorrow morning"), ist, now))
+        assertEquals(ToolTime.Parsed.Ok(at(9, 50)), ToolTime.parse(JsonPrimitive("in 20 minutes"), ist, now))
+        assertEquals(ToolTime.Parsed.Ok(at(9, 0, 25)), ToolTime.parse(JsonPrimitive("next friday"), ist, now))
     }
 
     @Test

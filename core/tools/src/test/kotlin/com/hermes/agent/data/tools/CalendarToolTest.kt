@@ -192,7 +192,7 @@ class CalendarToolTest {
             mapOf(
                 "action" to JsonPrimitive("create"),
                 "title" to JsonPrimitive("Dentist"),
-                "start_ms" to JsonPrimitive("next friday"),
+                "start_ms" to JsonPrimitive("when it suits"),
             ),
         )
 

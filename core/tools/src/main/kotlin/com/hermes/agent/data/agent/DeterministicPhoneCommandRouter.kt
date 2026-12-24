@@ -1,10 +1,13 @@
 package com.hermes.agent.data.agent
 
+import com.hermes.agent.data.tools.ToolTime
 import com.hermes.agent.domain.llm.ToolCall
 import com.hermes.agent.domain.model.AgentRole
+import com.hermes.agent.domain.repository.TodoAlert
 import com.hermes.agent.util.IdGenerator
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import java.time.ZoneId
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -12,15 +15,25 @@ import javax.inject.Singleton
 data class DeterministicPhoneCommand(
     val call: ToolCall,
     val role: AgentRole,
+    /** Words the reply from what the tool returned; null shows the tool's own output. */
+    val reply: ((success: Boolean, output: String) -> String)? = null,
+    /** When set, nothing is run: this is the whole reply (a request that cannot be carried out as asked). */
+    val refusal: String? = null,
 )
 
 /** High-confidence phone commands that do not require an LLM. */
 @Singleton
 class DeterministicPhoneCommandRouter @Inject constructor() {
 
+    /** Replaced in tests. */
+    internal var clock: () -> Long = System::currentTimeMillis
+    internal var zone: ZoneId = ZoneId.systemDefault()
+
     fun match(input: String): DeterministicPhoneCommand? {
         val text = withoutPoliteness(input)
         val lower = text.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+        if (!input.trimEnd().endsWith("?")) reminder(text)?.let { return it }
 
         TIMER.matchEntire(lower)?.let { match ->
             val amount = match.groupValues[1].toIntOrNull() ?: return null
@@ -99,6 +112,43 @@ class DeterministicPhoneCommandRouter @Inject constructor() {
                 "query" to match.groupValues[1].trim())
         }
         return null
+    }
+
+    private fun reminder(text: String): DeterministicPhoneCommand? {
+        val now = clock()
+        return when (val request = ReminderRequest.parse(text, now, zone) ?: return null) {
+            is ReminderRequest.Result.TooLate -> DeterministicPhoneCommand(
+                call = ToolCall(IdGenerator.newId(), "todo", emptyMap()),
+                role = AgentRole.PRODUCTIVITY,
+                refusal = "That time has already passed (${ToolTime.words(request.epochMs, zone)}), so I haven't set " +
+                    "\u201c${request.title}\u201d. Tell me a time that is still ahead and I'll set it.",
+            )
+            is ReminderRequest.Result.Create -> {
+                val arguments = buildList {
+                    add("action" to "create")
+                    add("title" to request.title)
+                    request.due?.let { add("due_date_ms" to it.epochMs) }
+                }
+                command("todo", AgentRole.PRODUCTIVITY, *arguments.toTypedArray()).copy(
+                    reply = { success, output -> reminderReply(request, success, output) },
+                )
+            }
+        }
+    }
+
+    private fun reminderReply(request: ReminderRequest.Result.Create, success: Boolean, output: String): String {
+        val title = "\u201c${request.title}\u201d"
+        return when {
+            !success -> "I couldn't save $title: $output"
+            TodoAlert.NO_ALERT in output ->
+                "Saved $title for ${request.due?.let { ToolTime.words(it.epochMs, zone) }}, but no alert will come: " +
+                    output.substringAfter(TodoAlert.NO_ALERT + ": ").substringBefore(". Tell the user").trim() + "."
+            "A notification will appear" in output && request.due != null ->
+                "Done. I'll notify you on ${ToolTime.words(request.due.epochMs, zone)}: $title."
+            request.wantsAlert ->
+                "Saved $title as a to-do, but you didn't give a time, so nothing will alert you. Tell me when it's due and I'll set it."
+            else -> "Added $title to your to-dos."
+        }
     }
 
     /** The command itself: "Hey Jeeves, can you turn on the torch, please?" is "turn on the torch". */

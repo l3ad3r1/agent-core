@@ -69,7 +69,7 @@ class TodoTool @Inject constructor(
      * allow_past is set: it is almost always the model's date arithmetic, not the user's intent.
      */
     private fun dueDate(arguments: Map<String, JsonElement>): Result<Long?> =
-        when (val p = ToolTime.parse(arguments["due_date_ms"])) {
+        when (val p = ToolTime.parse(arguments["due_date_ms"], now = clock())) {
             null -> Result.success(null)
             is ToolTime.Parsed.Invalid -> Result.failure(IllegalArgumentException(ToolTime.invalidMessage("due_date_ms", p.raw)))
             is ToolTime.Parsed.Ok -> {
@@ -114,8 +114,11 @@ class TodoTool @Inject constructor(
         val tags = (arguments["tags"] as? JsonArray)?.mapNotNull { it.str()?.trim()?.takeIf(String::isNotEmpty) } ?: emptyList()
         val task = repository.create(title, body, priority, dueDateMs, reminder, tags)
         val dueStr = task.dueDateMs?.let { ", due ${ToolTime.words(it)}" }.orEmpty()
-        return ToolResult.ok("Created task #${task.id}: \"$title\" [${task.priority}]$dueStr${alertLine(dueDateMs)}", System.currentTimeMillis() - start)
+        return ToolResult.ok("Created task #${task.id}: \"$title\" [${task.priority}]$dueStr${if (dueDateMs == null) noDueLine() else alertLine(dueDateMs)}", System.currentTimeMillis() - start)
     }
+
+    private fun noDueLine() = "\n${TodoAlert.NO_DUE}, so nothing will alert the user. If they gave a time, call reschedule with it. " +
+        "Never state a time for this task that is not in this result."
 
     /** Whether a notification will come, so the reply can promise one only when it will. */
     private suspend fun alertLine(dueMs: Long?): String {

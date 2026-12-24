@@ -25,7 +25,7 @@ object ToolTime {
     const val PAST_TOLERANCE_MS = 24 * 60 * 60 * 1000L
 
     /** How a date parameter is described to the model. */
-    const val INPUT_HINT = "Local date-time like 2026-10-02T16:00 (preferred), a date like 2026-10-02, or epoch milliseconds."
+    const val INPUT_HINT = "Local date-time like 2026-10-02T16:00 (preferred), a date like 2026-10-02, words like \"tomorrow at 9am\" or \"in 20 minutes\", or epoch milliseconds."
 
     private val ISO_OFFSET = Regex(""".*(Z|[+-]\d{2}:?\d{2})$""")
     private val WORDS = DateTimeFormatter.ofPattern("EEE d MMM yyyy, HH:mm", Locale.ENGLISH)
@@ -36,7 +36,7 @@ object ToolTime {
     }
 
     /** Null when the parameter is absent. */
-    fun parse(element: JsonElement?, zone: ZoneId = ZoneId.systemDefault()): Parsed? {
+    fun parse(element: JsonElement?, zone: ZoneId = ZoneId.systemDefault(), now: Long = System.currentTimeMillis()): Parsed? {
         val primitive = element as? JsonPrimitive ?: return null
         val raw = primitive.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         raw.toLongOrNull()?.let { return Parsed.Ok(it) }
@@ -49,7 +49,9 @@ object ToolTime {
                 else -> LocalDateTime.parse(text).atZone(zone).toInstant()
             }
         }.getOrNull()
-        return parsed?.let { Parsed.Ok(it.toEpochMilli()) } ?: Parsed.Invalid(raw)
+        if (parsed != null) return Parsed.Ok(parsed.toEpochMilli())
+        // The model may send what the user said ("today at 9:19", "tomorrow morning") instead of a date-time.
+        return NaturalTime.find(raw, now, zone)?.let { Parsed.Ok(it.epochMs) } ?: Parsed.Invalid(raw)
     }
 
     /** "Fri 2 Oct 2026, 16:00" in the user's zone. */

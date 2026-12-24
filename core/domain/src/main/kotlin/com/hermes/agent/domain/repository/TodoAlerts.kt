@@ -16,5 +16,8 @@ sealed interface TodoAlert {
     companion object {
         /** How the tool result starts the line saying no alert will come. The app looks for it too. */
         const val NO_ALERT = "No notification will appear for it"
+
+        /** How the tool result starts the line saying the to-do was saved without a due time. The app looks for it too. */
+        const val NO_DUE = "No due time was saved"
     }
 }
