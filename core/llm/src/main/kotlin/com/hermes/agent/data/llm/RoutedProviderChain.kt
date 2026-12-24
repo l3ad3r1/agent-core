@@ -7,6 +7,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -98,6 +99,7 @@ internal class RoutedProviderChain(
             try {
                 val result = withTimeout(attemptTimeout) { call(provider) }
                 activeIndex.set(minOf(resumeFrom, index)); answeredIndex.set(index)
+                if (!provider.isOnDevice) ProviderHealth.answered(provider.name)
                 return result
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
@@ -107,6 +109,7 @@ internal class RoutedProviderChain(
                 // One retry on the same provider, but not after a raised limit: a second 90 s
                 // (or 10 min) wait on a provider that is down only delays the fallback.
                 if (!retriedSame && attemptTimeout <= PROVIDER_ATTEMPT_TIMEOUT_MS) { retriedSame = true; continue }
+                noteSkipped(provider, checkNotNull(lastFailure))
                 if (index == providers.lastIndex) throw giveUp(checkNotNull(lastFailure))
                 Timber.tag("LlmRouter").w(lastFailure, "%s timed out on %s; trying %s",
                     operation, provider.name, providers[index + 1].name)
@@ -132,6 +135,7 @@ internal class RoutedProviderChain(
                     }
                     FailoverAction.FALLBACK -> Unit
                 }
+                noteSkipped(provider, failure)
                 if (index == providers.lastIndex) throw giveUp(failure)
                 Timber.tag("LlmRouter").w(failure, "%s failed on %s; trying %s",
                     operation, provider.name, providers[index + 1].name)
@@ -155,6 +159,18 @@ internal class RoutedProviderChain(
         if (providers[index].isOnDevice) return null
         if (providers.drop(index + 1).any { !it.isOnDevice }) return null
         return OVERLOAD_BACKOFF_MS[waitsSoFar]
+    }
+
+    /**
+     * Remembers that a cloud provider was passed over, so the chat can say who answered instead and
+     * Providers in settings can flag a rejected key. The on-device models and a tool caller that
+     * simply declined are not failures worth telling anyone about.
+     */
+    private suspend fun noteSkipped(provider: LlmProvider, failure: Throwable) {
+        if (provider.isOnDevice || failure.isAbstain()) return
+        val why = ProviderFailure.of(failure)
+        ProviderHealth.failed(provider.name, why)
+        currentCoroutineContext()[ProviderFallbackNotes]?.record(provider.name, why.plain())
     }
 
     private fun Throwable.isAbstain(): Boolean =
@@ -190,6 +206,7 @@ internal class RoutedProviderChain(
                         is LlmStreamChunk.Delta, is LlmStreamChunk.ToolCallDelta -> {
                             emittedOutput = true
                             activeIndex.set(minOf(resumeFrom, index)); answeredIndex.set(index)
+                            if (!provider.isOnDevice) ProviderHealth.answered(provider.name)
                             emit(chunk)
                         }
                         is LlmStreamChunk.Error -> {
@@ -229,6 +246,7 @@ internal class RoutedProviderChain(
                 continue
             }
             if (resumeFrom == index && !failure.isAbstain()) resumeFrom = index + 1
+            noteSkipped(provider, failure)
             if (index == providers.lastIndex) {
                 emit(LlmStreamChunk.Error(failure.message ?: "All routed providers failed.", failure))
                 return@flow
