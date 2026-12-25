@@ -44,4 +44,38 @@ class WebhookToolTest {
         assertEquals(required, intent.flags and required)
         assertEquals(reply.requestCode, intent.getIntExtra("EXTRA_NOTIFICATION_ID", 0))
     }
+
+    // The notification permission only exists from Android 13 (API 33).
+    @org.robolectric.annotation.Config(sdk = [34])
+    @Test
+    fun `without the notification permission nothing is sent and the tool says so`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val connectors = mockk<ConnectorRepository>(relaxed = true)
+        coEvery { connectors.getEnabled() } returns emptyList()
+        val tool = WebhookTool(OkHttpClient(), connectors, context, ProductIdentity("Hermes", "hermes_test"))
+
+        val result = tool.execute(mapOf("message" to JsonPrimitive("Build finished")))
+
+        assertTrue("must not report a delivery", !result.success)
+        assertTrue(result.errorMessage.orEmpty(), result.errorMessage.orEmpty().contains("Not delivered"))
+    }
+
+    @Test
+    fun `an sms without the permission is not counted as sent`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).denyPermissions(Manifest.permission.SEND_SMS)
+        val connectors = mockk<ConnectorRepository>(relaxed = true)
+        val sms = com.hermes.agent.domain.model.Connector(
+            id = "c1", name = "Text me", type = com.hermes.agent.domain.model.ConnectorType.SMS,
+            config = mapOf("recipient" to "+10000000000"),
+        )
+        coEvery { connectors.getEnabled() } returns listOf(sms)
+        val tool = WebhookTool(OkHttpClient(), connectors, context, ProductIdentity("Hermes", "hermes_test"))
+
+        val result = tool.execute(mapOf("message" to JsonPrimitive("hi"), "platform" to JsonPrimitive("SMS")))
+
+        assertTrue("must not report a delivery", !result.success)
+        assertTrue(result.errorMessage.orEmpty(), result.errorMessage.orEmpty().contains("Text me"))
+    }
 }

@@ -72,6 +72,16 @@ class NaturalTimeTest {
         assertTime("the day after tomorrow at noon", ms(2026, 12, 26, 12, 0))
     }
 
+    @Test fun `twelve at night is midnight and a bare hour at night is the evening`() {
+        // Now is 09:30, so the next midnight is 00:00 on the 25th.
+        assertTime("take the pill at 12 at night", ms(2026, 12, 25, 0, 0))
+        assertTime("call mom 9 at night", ms(2026, 12, 24, 21, 0))
+        assertTime("call mom at 9 at night", ms(2026, 12, 24, 21, 0))
+        assertTime("wake me 7 in the morning", ms(2026, 12, 25, 7, 0))
+        assertTime("tonight at 1", ms(2026, 12, 25, 1, 0))
+        assertEquals("call mom", NaturalTime.without("call mom 9 at night", find("call mom 9 at night")!!.ranges))
+    }
+
     @Test fun `tonight and parts of the day`() {
         assertTime("tonight", ms(2026, 12, 24, 20, 0))
         assertTime("tonight at 9", ms(2026, 12, 24, 21, 0))
