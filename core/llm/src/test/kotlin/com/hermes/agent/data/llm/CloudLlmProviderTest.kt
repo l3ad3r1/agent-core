@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import okio.buffer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -388,6 +389,36 @@ class CloudLlmProviderTest {
             val text = items.filterIsInstance<LlmStreamChunk.Delta>().joinToString("") { it.text }
             assertTrue("fallback text" in text)
         }
+    }
+
+    @Test
+    fun `a connection that breaks after text was shown is an error, not a second full answer`() = runTest(testDispatcher) {
+        coEvery { settings.current() } returns defaultSettings
+        // One good chunk, then the body ends without [DONE] and the next read throws.
+        val half = object : okhttp3.ResponseBody() {
+            override fun contentType() = "text/event-stream".toMediaType()
+            override fun contentLength() = -1L
+            override fun source(): okio.BufferedSource = okio.Buffer().apply {
+                writeUtf8("data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"half an\"}}]}\n\n")
+            }.let { good ->
+                object : okio.ForwardingSource(good) {
+                    override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                        val n = super.read(sink, byteCount)
+                        if (n == -1L) throw java.io.IOException("connection reset")
+                        return n
+                    }
+                }.buffer()
+            }
+        }
+        coEvery { api.streamCompletion(any(), any(), any()) } returns half
+        coEvery { api.completion(any(), any(), any()) } returns chatResponse("the whole answer")
+
+        provider.stream(listOf(LlmMessage("user", "hi"))).test {
+            assertEquals("half an", (awaitItem() as LlmStreamChunk.Delta).text)
+            assertTrue(awaitItem() is LlmStreamChunk.Error)
+            awaitComplete()
+        }
+        io.mockk.coVerify(exactly = 0) { api.completion(any(), any(), any()) }
     }
 
     @Test

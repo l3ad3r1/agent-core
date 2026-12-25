@@ -120,8 +120,7 @@ class WebhookTool @Inject constructor(
         }
 
         if (isLocal) {
-            postLocalNotification(message)
-            sent++
+            if (postLocalNotification(message)) sent++ else failed += "this phone (notification permission not granted)"
         }
 
         if (failed.isNotEmpty()) {
@@ -137,14 +136,15 @@ class WebhookTool @Inject constructor(
         if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
     }
 
-    private fun postLocalNotification(message: String) {
+    /** True when the notification was handed to Android; false when the permission is missing. */
+    private fun postLocalNotification(message: String): Boolean {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 Timber.w("WebhookTool: POST_NOTIFICATIONS permission not granted; skipping local notification")
-                return
+                return false
             }
         }
 
@@ -202,6 +202,7 @@ class WebhookTool @Inject constructor(
             .build()
 
         nm.notify(notificationId, notification)
+        return true
     }
 
     private fun postWebhook(url: String, message: String, secret: String?) {
@@ -247,10 +248,8 @@ class WebhookTool @Inject constructor(
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.SEND_SMS,
         ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            Timber.w("WebhookTool: SEND_SMS permission not granted; skipping SMS to %s", recipient)
-            return
-        }
+        // Counted as not delivered, so the agent does not tell the user the message went out.
+        if (!granted) throw java.io.IOException("SMS permission not granted")
         @Suppress("DEPRECATION")
         val smsManager = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             context.getSystemService(SmsManager::class.java)

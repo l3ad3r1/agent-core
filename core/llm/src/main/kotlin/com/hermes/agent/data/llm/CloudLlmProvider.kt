@@ -307,11 +307,24 @@ class CloudLlmProvider @Inject constructor(
         )
         val auth = bearer(s.activeApiKey())
 
+        // Text already on screen cannot be taken back: after it, a broken connection is an error,
+        // not a reason to ask again and show the whole answer a second time after the half.
+        var shown = false
         try {
             val body = api.streamCompletion(chatUrl(s.activeBaseUrl()), auth, request)
-            body.use { consumeSseBody(it) { chunk -> emit(LlmStreamChunk.Delta(chunk.deltaContent)) } }
+            body.use {
+                consumeSseBody(it) { chunk ->
+                    if (chunk.deltaContent.isNotEmpty()) shown = true
+                    emit(LlmStreamChunk.Delta(chunk.deltaContent))
+                }
+            }
             emit(LlmStreamChunk.Done)
         } catch (t: Throwable) {
+            if (shown && t !is kotlinx.coroutines.CancellationException) {
+                Timber.tag("CloudLlm").w(t, "SSE stream broke after text was shown")
+                emit(LlmStreamChunk.Error("The connection broke part-way through the answer.", t))
+                return@flow
+            }
             Timber.tag("CloudLlm").w(t, "SSE stream failed; falling back to fake stream")
             // Fallback: fake-stream a non-streaming completion.
             fakeStream(messages).collect { emit(it) }
@@ -336,11 +349,24 @@ class CloudLlmProvider @Inject constructor(
         )
         val auth = bearer(s.activeApiKey())
 
+        // Text already on screen cannot be taken back: after it, a broken connection is an error,
+        // not a reason to ask again and show the whole answer a second time after the half.
+        var shown = false
         try {
             val body = api.streamCompletion(chatUrl(s.activeBaseUrl()), auth, request)
-            body.use { consumeSseBody(it) { chunk -> emit(LlmStreamChunk.Delta(chunk.deltaContent)) } }
+            body.use {
+                consumeSseBody(it) { chunk ->
+                    if (chunk.deltaContent.isNotEmpty()) shown = true
+                    emit(LlmStreamChunk.Delta(chunk.deltaContent))
+                }
+            }
             emit(LlmStreamChunk.Done)
         } catch (t: Throwable) {
+            if (shown && t !is kotlinx.coroutines.CancellationException) {
+                Timber.tag("CloudLlm").w(t, "SSE stream broke after text was shown")
+                emit(LlmStreamChunk.Error("The connection broke part-way through the answer.", t))
+                return@flow
+            }
             Timber.tag("CloudLlm").w(t, "SSE stream failed; falling back to fake stream")
             val resp = try {
                 val req = ChatCompletionRequest(

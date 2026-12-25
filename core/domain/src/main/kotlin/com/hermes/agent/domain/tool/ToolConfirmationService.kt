@@ -26,6 +26,7 @@ data class PendingConfirmation(
 class ToolConfirmationService @Inject constructor(
     private val authorizationSettings: ToolAuthorizationSettings,
     private val deviceAuthenticationService: DeviceAuthenticationService,
+    private val homeAssistantGuard: HomeAssistantControlGuard = HomeAssistantControlGuard.ID_ONLY,
 ) {
     private val requestMutex = Mutex()
     private var pendingDeferred: CompletableDeferred<Boolean>? = null
@@ -62,6 +63,9 @@ class ToolConfirmationService @Inject constructor(
             if (isHighRiskHomeAssistantCall(call, domain)) {
                 Timber.tag("ToolConfirmation")
                     .i("Confirming high-risk HA domain=%s despite auto-approve", domain)
+            } else if (homeAssistantGuardSaysAsk(call)) {
+                Timber.tag("ToolConfirmation")
+                    .i("Confirming HA call on a protected target despite auto-approve")
             } else {
                 Timber.tag("ToolConfirmation")
                     .i("Auto-approved HA control domain=%s", domain ?: "unknown")
@@ -121,6 +125,16 @@ class ToolConfirmationService @Inject constructor(
         if (_pendingRequest.value?.id == requestId) {
             pendingDeferred?.complete(approved)
         }
+    }
+
+    /** Fails closed: a guard that throws means the call asks. */
+    private suspend fun homeAssistantGuardSaysAsk(call: ToolCall): Boolean = try {
+        homeAssistantGuard.mustAsk(call)
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        Timber.tag("ToolConfirmation").w(e, "HA guard failed; asking")
+        true
     }
 
     companion object {

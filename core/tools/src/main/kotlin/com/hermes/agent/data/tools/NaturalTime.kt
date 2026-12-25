@@ -40,6 +40,8 @@ object NaturalTime {
     private val DATE_MD = Regex("""\b(?:on\s+)?$MONTH\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!:)""", IC)
     private val DAYPART = Regex("""\b(morning|afternoon|evening|night|noon|midday|midnight)\b""", IC)
     private val CLOCK = Regex("""(?<![\d:.\-/])(?:\b(at|@)\s*)?(\d{1,2})(?::(\d{2}))?(?:\s*(a\.?m\.?|p\.?m\.?)(?![a-z]))?(?!\d|[/\-]\d|:\d)""", IC)
+    /** "9 at night", "7 in the morning": a bare hour that the part of the day makes a clock time. */
+    private val HOUR_IN_PART = Regex("""(?<![\d:.\-/])\b(\d{1,2})\s+(?:at|in the)\s+(?=(?:morning|afternoon|evening|night)\b)""", IC)
     private val OCLOCK = Regex("""\b(\d{1,2})\s*o'?\s?clock\b""", IC)
 
     fun find(text: String, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Found? {
@@ -134,7 +136,15 @@ object NaturalTime {
                 hour = oc.groupValues[1].toInt()
                 clockRange = oc.range
             }
-            else -> clockRange = null
+            else -> {
+                val inPart = HOUR_IN_PART.find(text)?.takeIf { it.groupValues[1].toInt() in 1..12 }
+                if (inPart != null) {
+                    hour = inPart.groupValues[1].toInt()
+                    clockRange = inPart.groups[1]!!.range
+                } else {
+                    clockRange = null
+                }
+            }
         }
         if (clockRange != null) ranges += clockRange
 
@@ -160,7 +170,9 @@ object NaturalTime {
 
         val hours = hoursFor(hour!!, meridiem, partName)
         val ambiguous = hours.size > 1
-        val target = date
+        // "tonight at 1" means the small hours after tonight, not the hour that has already gone.
+        val afterMidnight = partName == "night" && hours.size == 1 && hours.first() in 0..4
+        val target = if (afterMidnight && explicitToday) date?.plusDays(1) else date
         val nowLocal = nowZ.toLocalDateTime()
         fun at(d: LocalDate, h: Int): ZonedDateTime = LocalDateTime.of(d, java.time.LocalTime.of(h % 24, minute)).atZone(zone)
         val epoch: Long
@@ -209,6 +221,8 @@ object NaturalTime {
         meridiem == "am" -> listOf(h % 12)
         meridiem == "pm" -> listOf(h % 12 + 12)
         h == 0 || h >= 13 -> listOf(h)
+        // At night 12 is midnight and 1 to 4 are after midnight; 5 to 11 are the evening.
+        part == "night" -> listOf(if (h == 12) 0 else if (h in 1..4) h else h % 12 + 12)
         part == "morning" -> listOf(h % 12)
         part == "afternoon" || part == "evening" || part == "night" -> listOf(h % 12 + 12)
         h == 12 -> listOf(12)
